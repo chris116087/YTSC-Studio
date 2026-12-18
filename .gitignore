@@ -1,0 +1,29 @@
+# Python & Build Artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+build/
+dist/
+*.zip
+*.7z
+
+# User Data, Databases, Logs & Private Credentials (NEVER commit!)
+config.json
+cards_data.json
+revenue_data.json
+viewers_data.json
+exchange_rates_cache.json
+audience.db
+audience.db-wal
+audience.db-shm
+*.db
+*.sqlite
+*.sqlite3
+*.scprof
+*.log
+*cookies*.txt
+backups/
+emotes_cache/
+imported_assets/
+music_library/
+ai_models/
