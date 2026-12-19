@@ -65,16 +65,23 @@ $notesFile = Join-Path $env:TEMP "ytsc_release_notes_$ver.md"
 Set-Content -Path $notesFile -Value $Notes -Encoding UTF8
 
 # 若已有同版號舊 Release 則直接沿用，否則建立新 Release（不含附件，秒完成）
-& $gh release view $tag 2>$null | Out-Null
-if ($LASTEXITCODE -ne 0) {
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+& $gh release view $tag *> $null
+$relExists = ($LASTEXITCODE -eq 0)
+if (-not $relExists) {
     & $gh release create $tag --title "YTSC Studio $tag" --notes-file $notesFile --latest
-    if ($LASTEXITCODE -ne 0) { throw "建立 GitHub Release $tag 失敗" }
+    $createCode = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
+    if ($createCode -ne 0) { throw "建立 GitHub Release $tag 失敗" }
 } else {
     & $gh release edit $tag --title "YTSC Studio $tag" --notes-file $notesFile --draft=false --latest
+    $ErrorActionPreference = $prevEap
 }
 Remove-Item -Force $notesFile -ErrorAction SilentlyContinue
 
 $uploaded = $false
+$ErrorActionPreference = "Continue"
 for ($attempt = 1; $attempt -le 3; $attempt++) {
     Write-Host "正在上傳 $zipName 至 GitHub Release $tag（第 $attempt/3 次）..." -ForegroundColor Cyan
     & $gh release upload $tag $zipPath --clobber
@@ -85,5 +92,6 @@ for ($attempt = 1; $attempt -le 3; $attempt++) {
     Write-Host "上傳遇到暫時性中斷，3 秒後自動重試..." -ForegroundColor Yellow
     Start-Sleep -Seconds 3
 }
+$ErrorActionPreference = $prevEap
 if (-not $uploaded) { throw "GitHub Release ZIP 上傳失敗（已重試 3 次）" }
 Write-Host "=== 已成功發佈 YTSC Studio $tag 至 GitHub Releases！ ===" -ForegroundColor Green
