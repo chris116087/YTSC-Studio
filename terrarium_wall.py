@@ -461,103 +461,63 @@ def _draw_terrarium_scene(
             top_x = x + h_px * sp["lean"] + sway
             top_y = soil_y - h_px
 
-            # 柔和 S 型手繪植物莖
+            # 極簡柔和曲線植物莖
             stem = QPainterPath()
             stem.moveTo(x, soil_y)
-            ctrl_x = (x + top_x) * 0.5 + sway * 0.45
+            ctrl_x = (x + top_x) * 0.5 + sway * 0.42
             ctrl_y = (soil_y + top_y) * 0.52
             stem.quadTo(ctrl_x, ctrl_y, top_x, top_y)
-            p.setPen(QPen(stem_ink, 1.45 * sc, Qt.SolidLine, Qt.RoundCap))
+            p.setPen(QPen(stem_ink, 1.2 * sc, Qt.SolidLine, Qt.RoundCap))
             p.setBrush(Qt.NoBrush)
             p.drawPath(stem)
 
-            # 沿莖繪製 1~2 對帶葉脈的葉片
-            leaf_tiers = (0.36, 0.64) if kind == "flower" else (0.46,)
-            for t_i, frac in enumerate(leaf_tiers):
-                ly = soil_y - h_px * frac
-                lx = x + (top_x - x) * frac + sway * (0.25 * frac)
-                leaf_sz = max(4.0, ((11.0 - t_i * 2.2) if kind == "flower" else 9.5) * sc * ease)
-                for side in (-1.0, 1.0):
-                    p.save()
-                    p.translate(lx, ly)
-                    p.rotate(side * (34.0 + t_i * 6.0) + sway * (0.6 / max(1.0, sc)))
-                    lp = QPainterPath()
-                    lp.moveTo(0, 0)
-                    lp.quadTo(side * leaf_sz * 0.72, -leaf_sz * 0.60, side * leaf_sz * 1.48, -leaf_sz * 0.08)
-                    lp.quadTo(side * leaf_sz * 0.68, leaf_sz * 0.48, 0, 0)
-                    p.setPen(QPen(outline_ink, 0.75 * sc))
-                    p.setBrush(leaf_fill if t_i == 0 else leaf_fill_alt)
-                    p.drawPath(lp)
-                    # 細緻中脈
-                    p.setPen(QPen(QColor(255, 255, 255, 75), 0.55 * sc))
-                    p.drawLine(QPointF(0, 0), QPointF(side * leaf_sz * 1.05, -leaf_sz * 0.06))
-                    p.restore()
+            # 單對簡約無框柔色葉片
+            ly = soil_y - h_px * 0.45
+            lx = x + (top_x - x) * 0.45 + sway * 0.12
+            leaf_sz = max(3.6, (8.8 if kind == "flower" else 7.6) * sc * ease)
+            for side in (-1.0, 1.0):
+                p.save()
+                p.translate(lx, ly)
+                p.rotate(side * 34.0 + sway * (0.5 / max(1.0, sc)))
+                lp = QPainterPath()
+                lp.moveTo(0, 0)
+                lp.quadTo(side * leaf_sz * 0.70, -leaf_sz * 0.52, side * leaf_sz * 1.38, -leaf_sz * 0.06)
+                lp.quadTo(side * leaf_sz * 0.66, leaf_sz * 0.44, 0, 0)
+                p.setPen(Qt.NoPen)
+                p.setBrush(leaf_fill)
+                p.drawPath(lp)
+                p.restore()
 
             if kind == "flower" and ease > 0.25:
-                # 雙層漸層莫蘭迪手繪山茶花（外層深色瓣 ＋ 內層柔光瓣 ＋ 金蕊）
-                fl_r = max(5.0, 12.2 * sc * ease)
-                n_pet = int(sp.get("petals", 6))
+                # 極簡日系無框單層 5 瓣莫蘭迪小花（輕盈留白、不繁複）
+                fl_r = max(4.5, 9.6 * sc * ease)
                 p.save()
                 p.translate(top_x, top_y)
-                p.rotate(sway * (0.9 / max(1.0, sc)))
-
-                # 花朵背後柔光暈
-                fg = QRadialGradient(QPointF(0, 0), fl_r * 1.55)
-                fg.setColorAt(0.0, QColor(col.red(), col.green(), col.blue(), 42))
-                fg.setColorAt(1.0, QColor(col.red(), col.green(), col.blue(), 0))
+                p.rotate(sway * (0.8 / max(1.0, sc)))
+                pet_col = QColor(col)
+                pet_col.setAlpha(232)
                 p.setPen(Qt.NoPen)
-                p.setBrush(fg)
-                p.drawEllipse(QPointF(0, 0), fl_r * 1.55, fl_r * 1.55)
-
-                # 外層花瓣
-                outer_col = col.darker(106)
-                for k in range(n_pet):
-                    ang = (360.0 / n_pet) * k
+                p.setBrush(pet_col)
+                for k in range(5):
                     p.save()
-                    p.rotate(ang)
-                    p.setPen(QPen(outline_ink, 0.75 * sc))
-                    p.setBrush(outer_col)
-                    p.drawEllipse(QRectF(-fl_r * 0.40, -fl_r * 1.15, fl_r * 0.80, fl_r * 1.02))
+                    p.rotate(72.0 * k)
+                    p.drawEllipse(QRectF(-fl_r * 0.42, -fl_r * 1.06, fl_r * 0.84, fl_r * 0.94))
                     p.restore()
-
-                # 內層錯位柔色花瓣
-                inner_col = col.lighter(118)
-                inner_col.setAlpha(235)
-                for k in range(n_pet):
-                    ang = (360.0 / n_pet) * (k + 0.5)
-                    p.save()
-                    p.rotate(ang)
-                    p.setPen(QPen(QColor(outline_ink.red(), outline_ink.green(), outline_ink.blue(), 80), 0.55 * sc))
-                    p.setBrush(inner_col)
-                    p.drawEllipse(QRectF(-fl_r * 0.28, -fl_r * 0.78, fl_r * 0.56, fl_r * 0.68))
-                    p.restore()
-
-                # 暖金花蕊與點狀雄蕊
-                p.setPen(QPen(outline_ink, 0.6 * sc))
-                p.setBrush(QColor("#f3dfa4"))
-                p.drawEllipse(QPointF(0, 0), fl_r * 0.30, fl_r * 0.30)
-                p.setPen(Qt.NoPen)
-                p.setBrush(QColor("#c29340"))
-                for sk in range(5):
-                    sa = (math.tau / 5.0) * sk
-                    p.drawEllipse(QPointF(math.cos(sa) * fl_r * 0.16, math.sin(sa) * fl_r * 0.16), 0.9 * sc, 0.9 * sc)
+                p.setBrush(QColor("#f5e6bd"))
+                p.drawEllipse(QPointF(0, 0), fl_r * 0.29, fl_r * 0.29)
                 p.restore()
 
             elif kind == "sprout" and ease > 0.2:
-                # 頂端舒展雙嫩芽與晶瑩露珠
+                # 簡約無框雙嫩芽
                 p.save()
                 p.translate(top_x, top_y)
+                p.setPen(Qt.NoPen)
+                p.setBrush(col)
                 for side in (-1.0, 1.0):
                     p.save()
-                    p.rotate(side * 30.0)
-                    p.setPen(QPen(outline_ink, 0.7 * sc))
-                    p.setBrush(col)
-                    p.drawEllipse(QRectF(-3.4 * sc, -10.5 * sc * ease, 6.8 * sc, 10.5 * sc * ease))
+                    p.rotate(side * 28.0)
+                    p.drawEllipse(QRectF(-2.9 * sc, -9.2 * sc * ease, 5.8 * sc, 9.2 * sc * ease))
                     p.restore()
-                # 頂心微光露珠
-                p.setPen(Qt.NoPen)
-                p.setBrush(QColor("#f5e8c4"))
-                p.drawEllipse(QPointF(0, -1.5 * sc), 1.8 * sc, 1.8 * sc)
                 p.restore()
 
         elif kind == "lantern":
