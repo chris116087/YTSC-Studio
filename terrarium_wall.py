@@ -11,7 +11,7 @@ import math
 import os
 import random
 import time
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from PyQt5.QtCore import QObject, QPoint, QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import (
@@ -37,6 +37,7 @@ from PyQt5.QtWidgets import (
     QLineEdit,
     QMenu,
     QPushButton,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -96,6 +97,9 @@ def get_terrarium_cfg(main_app) -> dict:
         "custom_lantern_paths": [],
         "custom_crane_paths": [],
         "custom_bg_path": "",
+        "obs_width": 720,
+        "obs_height": 340,
+        "custom_sprite_scale": 140,
     }
     for k, v in defaults.items():
         if k not in cfg:
@@ -441,10 +445,12 @@ def _draw_terrarium_scene(
             h_px = h * base_ratio * ease
 
             if custom_pix is not None and custom_pix.height() > 0:
-                # 使用者自訂透明 PNG（根部錨定於土壤線，隨微風自然輕擺與成長放大）
+                # 使用者自訂透明 PNG（根部錨定於土壤線，隨自訂倍率與微風自然輕擺）
+                sp_scale = max(0.6, min(2.4, float((custom_assets or {}).get("custom_sprite_scale", 140) or 140) / 100.0))
                 aspect = float(custom_pix.width()) / float(custom_pix.height())
-                draw_h = max(14.0 * sc, h_px)
-                draw_w = min(draw_h * aspect, draw_h * 1.8)
+                base_draw_h = max(44.0 * sc, h_px) * sp_scale
+                draw_h = min(h * 0.72, base_draw_h)
+                draw_w = min(draw_h * aspect, draw_h * 1.9)
                 sway_deg = math.sin(now * sp["speed"] + sp["phase"]) * 4.5 + sp["lean"] * 18.0
                 p.save()
                 p.translate(x, soil_y + 2.0 * sc)
@@ -544,8 +550,9 @@ def _draw_terrarium_scene(
             p.drawEllipse(QPointF(cx, y - lh), 1.8 * sc, 1.8 * sc)
 
             if custom_pix is not None and custom_pix.height() > 0:
+                sp_scale = max(0.6, min(2.4, float((custom_assets or {}).get("custom_sprite_scale", 140) or 140) / 100.0))
                 aspect = float(custom_pix.width()) / float(custom_pix.height())
-                draw_h = max(18.0 * sc, 28.0 * sc * ease)
+                draw_h = min(h * 0.52, max(28.0 * sc, 36.0 * sc * ease) * sp_scale)
                 draw_w = min(draw_h * aspect, draw_h * 1.8)
                 p.save()
                 p.translate(cx, y - lh)
@@ -607,8 +614,9 @@ def _draw_terrarium_scene(
                 p.drawEllipse(QPointF(tx, ty), tr, tr)
 
             if custom_pix is not None and custom_pix.height() > 0:
+                sp_scale = max(0.6, min(2.4, float((custom_assets or {}).get("custom_sprite_scale", 140) or 140) / 100.0))
                 aspect = float(custom_pix.width()) / float(custom_pix.height())
-                draw_h = max(20.0 * sc, 30.0 * sc * ease)
+                draw_h = min(h * 0.52, max(30.0 * sc, 38.0 * sc * ease) * sp_scale)
                 draw_w = min(draw_h * aspect, draw_h * 2.0)
                 p.save()
                 p.translate(cx, y)
@@ -762,14 +770,18 @@ class OBSTerrariumWindow(QWidget):
         self.main_app = main_app
         self.engine = engine
         self._drag_pos: Optional[QPoint] = None
+        self._resizing: bool = False
+        self._resize_origin: Optional[QPoint] = None
+        self._resize_start_size: Optional[Tuple[int, int]] = None
 
         self.setWindowTitle("OBS 觀眾共創生態瓶")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.resize(480, 210)
-        self.setMinimumSize(320, 150)
+        self.setMouseTracking(True)
+        self.setMinimumSize(420, 210)
+        self._sync_size_from_cfg()
 
         self._timer = QTimer(self)
         self._timer.setInterval(33)  # 平滑 30fps 微風輕擺，極低 CPU 佔用
@@ -777,7 +789,22 @@ class OBSTerrariumWindow(QWidget):
         self._timer.start()
 
         self.engine.changed.connect(self.update)
-        self.engine.config_changed.connect(self.update)
+        self.engine.config_changed.connect(self._on_cfg_updated)
+
+    def _sync_size_from_cfg(self) -> None:
+        c = self.engine.cfg()
+        tw = max(420, min(1400, int(c.get("obs_width", 720) or 720)))
+        th = max(210, min(720, int(c.get("obs_height", 340) or 340)))
+        if self.width() != tw or self.height() != th:
+            self.resize(tw, th)
+
+    def _on_cfg_updated(self) -> None:
+        if not self._resizing:
+            self._sync_size_from_cfg()
+        self.update()
+
+    def _in_resize_corner(self, pos: QPoint) -> bool:
+        return (self.width() - pos.x()) <= 24 and (self.height() - pos.y()) <= 24
 
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
@@ -796,7 +823,7 @@ class OBSTerrariumWindow(QWidget):
         bg_alpha = int(round(max(15, min(100, int(c.get("bg_opacity", 92) or 92))) * 2.55))
         fam = str(c.get("font_family") or resolve_bundled_default_font())
 
-        card_rect = QRectF(8.0, 8.0, w - 16.0, h - 16.0)
+        card_rect = QRectF(8.0, 12.0, w - 16.0, h - 20.0)
         draw_jp_card_frame(
             p,
             card_rect,
@@ -812,7 +839,7 @@ class OBSTerrariumWindow(QWidget):
         )
 
         now = time.monotonic()
-        garden = card_rect.adjusted(10.0, 22.0, -10.0, -24.0)
+        garden = card_rect.adjusted(10.0, 22.0, -10.0, -26.0)
         if self.engine.specimens:
             _draw_terrarium_scene(p, garden, self.engine.specimens, now, is_dark, bd, custom_assets=c)
         else:
@@ -821,32 +848,59 @@ class OBSTerrariumWindow(QWidget):
             p.drawText(garden, Qt.AlignCenter, f"觀眾簽到、輸入「{c.get('keyword', '!種花')}」或丟 SC 即會種下植物與金紙鶴")
 
         # 底部極簡生態資訊列
-        foot_y = card_rect.bottom() - 21.0
-        p.setFont(QFont(fam, 8))
+        foot_y = card_rect.bottom() - 22.0
+        p.setFont(QFont(fam, 9))
         if (now - self.engine.last_notice_mono) < 4.5 and self.engine.last_notice:
             p.setPen(Qt.NoPen)
             p.setBrush(QColor("#6f9982"))
-            p.drawEllipse(QPointF(card_rect.x() + 18.0, foot_y + 8.0), 3.2, 3.2)
+            p.drawEllipse(QPointF(card_rect.x() + 18.0, foot_y + 8.0), 3.4, 3.4)
             p.setPen(ink)
-            p.drawText(QRectF(card_rect.x() + 26.0, foot_y, card_rect.width() - 40.0, 16), Qt.AlignLeft | Qt.AlignVCenter, self.engine.last_notice)
+            p.drawText(QRectF(card_rect.x() + 26.0, foot_y, card_rect.width() - 46.0, 17), Qt.AlignLeft | Qt.AlignVCenter, self.engine.last_notice)
         else:
             uniq = len({s["viewer"] for s in self.engine.specimens})
             p.setPen(mut)
-            p.drawText(QRectF(card_rect.x() + 14, foot_y, card_rect.width() - 28, 16), Qt.AlignLeft | Qt.AlignVCenter, f"共創 {len(self.engine.specimens)} 株 · {uniq} 位觀眾")
-            p.drawText(QRectF(card_rect.x() + 14, foot_y, card_rect.width() - 28, 16), Qt.AlignRight | Qt.AlignVCenter, f"輸入 {c.get('keyword', '!種花')} 種花")
+            p.drawText(QRectF(card_rect.x() + 14, foot_y, card_rect.width() - 36, 17), Qt.AlignLeft | Qt.AlignVCenter, f"共創 {len(self.engine.specimens)} 株 · {uniq} 位觀眾")
+            p.drawText(QRectF(card_rect.x() + 14, foot_y, card_rect.width() - 36, 17), Qt.AlignRight | Qt.AlignVCenter, f"輸入 {c.get('keyword', '!種花')} 種花")
+
+        # 右下角極淡縮放拉角提示（可自由拖曳放大縮小）
+        p.setPen(QPen(QColor(bd.red(), bd.green(), bd.blue(), 155), 1.1))
+        p.drawLine(QPointF(card_rect.right() - 10, card_rect.bottom() - 3), QPointF(card_rect.right() - 3, card_rect.bottom() - 10))
+        p.drawLine(QPointF(card_rect.right() - 6, card_rect.bottom() - 3), QPointF(card_rect.right() - 3, card_rect.bottom() - 6))
         p.end()
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.LeftButton:
-            self._drag_pos = event.globalPos() - self.frameGeometry().topLeft()
+            if self._in_resize_corner(event.pos()):
+                self._resizing = True
+                self._resize_origin = event.globalPos()
+                self._resize_start_size = (self.width(), self.height())
+            else:
+                self._drag_pos = event.globalPos() - self.frameGeometry().topLeft()
             event.accept()
 
     def mouseMoveEvent(self, event) -> None:
+        if self._resizing and self._resize_origin is not None and self._resize_start_size is not None:
+            delta = event.globalPos() - self._resize_origin
+            nw = max(420, min(1400, self._resize_start_size[0] + delta.x()))
+            nh = max(210, min(720, self._resize_start_size[1] + delta.y()))
+            self.resize(nw, nh)
+            event.accept()
+            return
         if self._drag_pos is not None and event.buttons() & Qt.LeftButton:
             self.move(event.globalPos() - self._drag_pos)
             event.accept()
+            return
+        self.setCursor(Qt.SizeFDiagCursor if self._in_resize_corner(event.pos()) else Qt.OpenHandCursor)
 
     def mouseReleaseEvent(self, event) -> None:
+        if self._resizing:
+            self._resizing = False
+            self._resize_origin = None
+            self._resize_start_size = None
+            c = self.engine.cfg()
+            c["obs_width"] = int(self.width())
+            c["obs_height"] = int(self.height())
+            self.engine.save()
         self._drag_pos = None
 
     def contextMenuEvent(self, event) -> None:
@@ -961,6 +1015,37 @@ class TerrariumManagerDialog(QDialog):
         r3.addWidget(QLabel("展框版型："))
         r3.addWidget(self.cmb_frame, 1)
         cv.addLayout(r3)
+
+        r4 = QHBoxLayout()
+        r4.setSpacing(8)
+        r4.addWidget(QLabel("OBS 浮窗寬度："))
+        self.sp_obs_w = QSpinBox()
+        self.sp_obs_w.setRange(420, 1400)
+        self.sp_obs_w.setSingleStep(20)
+        self.sp_obs_w.setSuffix(" px")
+        self.sp_obs_w.setFixedHeight(28)
+        self.sp_obs_w.valueChanged.connect(self._on_cfg_changed)
+        r4.addWidget(self.sp_obs_w)
+
+        r4.addWidget(QLabel("高度："))
+        self.sp_obs_h = QSpinBox()
+        self.sp_obs_h.setRange(210, 720)
+        self.sp_obs_h.setSingleStep(20)
+        self.sp_obs_h.setSuffix(" px")
+        self.sp_obs_h.setFixedHeight(28)
+        self.sp_obs_h.valueChanged.connect(self._on_cfg_changed)
+        r4.addWidget(self.sp_obs_h)
+
+        r4.addWidget(QLabel("自訂圖倍率："))
+        self.sp_sprite_scale = QSpinBox()
+        self.sp_sprite_scale.setRange(60, 240)
+        self.sp_sprite_scale.setSingleStep(10)
+        self.sp_sprite_scale.setSuffix(" %")
+        self.sp_sprite_scale.setFixedHeight(28)
+        self.sp_sprite_scale.valueChanged.connect(self._on_cfg_changed)
+        r4.addWidget(self.sp_sprite_scale)
+        r4.addStretch()
+        cv.addLayout(r4)
         root.addWidget(cfg_card)
 
         # 自訂替換手繪素材卡片（支援透明 PNG / WebP 多選隨機輪替）
@@ -1109,6 +1194,9 @@ class TerrariumManagerDialog(QDialog):
             fi = self.cmb_frame.findData(str(c.get("frame_style") or "ed_gallery"))
             if fi >= 0:
                 self.cmb_frame.setCurrentIndex(fi)
+            self.sp_obs_w.setValue(int(c.get("obs_width", 720) or 720))
+            self.sp_obs_h.setValue(int(c.get("obs_height", 340) or 340))
+            self.sp_sprite_scale.setValue(int(c.get("custom_sprite_scale", 140) or 140))
             self._refresh_asset_labels()
         finally:
             self._loading = False
@@ -1164,6 +1252,9 @@ class TerrariumManagerDialog(QDialog):
         c["plant_on_keyword"] = bool(self.chk_kw.isChecked())
         c["keyword"] = self.ed_kw.text().strip() or "!種花"
         c["frame_style"] = str(self.cmb_frame.currentData() or "ed_gallery")
+        c["obs_width"] = int(self.sp_obs_w.value())
+        c["obs_height"] = int(self.sp_obs_h.value())
+        c["custom_sprite_scale"] = int(self.sp_sprite_scale.value())
         self.engine.save()
 
     def _refresh_stats(self) -> None:

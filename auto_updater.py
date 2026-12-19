@@ -18,20 +18,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import zipfile
 from typing import Callable, Optional, Tuple
 
 from PyQt5.QtCore import Qt, QThread, pyqtSignal
 from PyQt5.QtGui import QIcon
 from PyQt5.QtWidgets import (
-    QCheckBox,
-    QComboBox,
     QDialog,
-    QFileDialog,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMessageBox,
     QProgressBar,
     QPushButton,
@@ -42,18 +37,15 @@ from PyQt5.QtWidgets import (
 from config import APP_EXE_NAME, APP_VERSION, DEFAULT_UPDATE_CONFIG, ICON_FILE
 from icons import get_duotone_icon, get_duotone_pixmap
 from theme import (
-    AMBER_BTN_STYLE,
     BG_CRUST,
     BORDER_SUBTLE,
     MAIN_STYLESHEET,
-    PRIMARY_BTN_STYLE,
     STOP_BTN_STYLE,
     SUCCESS_BTN_STYLE,
     TEXT_MUTED,
     TEXT_PRIMARY,
     TEXT_SUB,
     apply_theme_to_widget,
-    make_card_frame,
     remap_stylesheet_for_theme,
 )
 from utils import get_http_session
@@ -524,259 +516,102 @@ class UpdateDownloadWorker(QThread):
 
 
 class UpdateManagerDialog(QDialog):
-    """軟體內建一鍵檢查、線上更新、本機 ZIP 安全更新與發版來源設定視窗。"""
+    """極簡新版本更新通知與下載進度視窗（僅於發現新版本時顯示）。"""
 
     def __init__(self, main_app, cached_result: Optional[dict] = None, parent=None):
         super().__init__(parent)
         self.main_app = main_app
         self._latest_info: Optional[dict] = cached_result
-        self._check_worker: Optional[UpdateCheckWorker] = None
         self._dl_worker: Optional[UpdateDownloadWorker] = None
         self._staging_dir = os.path.join(tempfile.gettempdir(), "ytsc_update_staging")
 
-        self.setWindowTitle(f"檢查更新 · YTSC Studio v{APP_VERSION}")
-        self.setMinimumSize(560, 580)
-        self.resize(600, 620)
+        latest = str((cached_result or {}).get("latest_version") or APP_VERSION)
+        self.setWindowTitle(f"發現新版本 v{latest}")
+        self.setMinimumSize(440, 300)
+        self.resize(470, 330)
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
         self.setProperty("_ytsc_dark_qss", MAIN_STYLESHEET)
         self.setStyleSheet(remap_stylesheet_for_theme(MAIN_STYLESHEET))
 
         self._build_ui()
-        self._load_cfg_to_ui()
         apply_theme_to_widget(self)
-
-        if self._latest_info is not None:
-            self._apply_check_result(self._latest_info)
-        elif has_configured_update_source(get_update_cfg(self.main_app)):
-            self._start_check()
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 18, 20, 18)
         root.setSpacing(12)
 
-        # 標頭
+        info = self._latest_info or {}
+        latest = str(info.get("latest_version") or APP_VERSION)
+        pub = f" · {info['published_at']}" if info.get("published_at") else ""
+
         hdr = QHBoxLayout()
         hdr.setSpacing(10)
         ic = QLabel()
-        ic.setPixmap(get_duotone_pixmap("download", 22, "blue"))
-        title_box = QVBoxLayout()
-        title_box.setSpacing(2)
-        lt = QLabel(f"YTSC Studio 自動更新中心（目前版本 v{APP_VERSION}）")
+        ic.setPixmap(get_duotone_pixmap("sparkle", 22, "amber"))
+        tv = QVBoxLayout()
+        tv.setSpacing(2)
+        lt = QLabel(f"發現新版本 v{latest}")
         lt.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {TEXT_PRIMARY};")
-        ls = QLabel(f"固定執行檔 {APP_EXE_NAME} · 更新時自動備份並 100% 保留設定、觀眾資料與歌庫，OBS 擷取不中斷")
-        ls.setStyleSheet(f"font-size: 11px; color: {TEXT_SUB};")
-        title_box.addWidget(lt)
-        title_box.addWidget(ls)
+        ls = QLabel(f"目前版本 v{APP_VERSION}{pub} · 更新將自動備份並保留所有資料")
+        ls.setStyleSheet(f"font-size: 12px; color: {TEXT_SUB};")
+        tv.addWidget(lt)
+        tv.addWidget(ls)
         hdr.addWidget(ic)
-        hdr.addLayout(title_box, 1)
+        hdr.addLayout(tv, 1)
         root.addLayout(hdr)
-
-        # 狀態與更新內容卡片
-        stat_card = make_card_frame()
-        sv = QVBoxLayout(stat_card)
-        sv.setContentsMargins(16, 14, 16, 14)
-        sv.setSpacing(10)
-
-        self.lbl_status = QLabel("點選「立即檢查更新」以確認是否有新版本。")
-        self.lbl_status.setWordWrap(True)
-        self.lbl_status.setStyleSheet(f"font-size: 14px; font-weight: bold; color: {TEXT_PRIMARY};")
-        sv.addWidget(self.lbl_status)
 
         self.txt_notes = QTextEdit()
         self.txt_notes.setReadOnly(True)
-        self.txt_notes.setMinimumHeight(130)
-        self.txt_notes.setPlaceholderText("新版更新說明會顯示在這裡...")
+        self.txt_notes.setPlainText(str(info.get("notes") or "此版本包含功能優化與問題修復。"))
         self.txt_notes.setStyleSheet(
-            f"background-color: {BG_CRUST}; border: 1px solid {BORDER_SUBTLE}; padding: 8px; color: {TEXT_PRIMARY};"
+            f"background-color: {BG_CRUST}; border: 1px solid {BORDER_SUBTLE}; padding: 10px; color: {TEXT_PRIMARY};"
         )
-        sv.addWidget(self.txt_notes, 1)
+        root.addWidget(self.txt_notes, 1)
 
         self.progress_bar = QProgressBar()
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
-        self.progress_bar.setFixedHeight(16)
+        self.progress_bar.setFixedHeight(14)
         self.progress_bar.hide()
-        sv.addWidget(self.progress_bar)
+        root.addWidget(self.progress_bar)
 
         self.lbl_dl_detail = QLabel("")
         self.lbl_dl_detail.setStyleSheet(f"font-size: 11px; color: {TEXT_MUTED};")
         self.lbl_dl_detail.hide()
-        sv.addWidget(self.lbl_dl_detail)
+        root.addWidget(self.lbl_dl_detail)
 
         act_row = QHBoxLayout()
         act_row.setSpacing(8)
-        self.btn_check = QPushButton(" 立即檢查更新")
-        self.btn_check.setIcon(get_duotone_icon("refresh", 14, "blue"))
-        self.btn_check.setFixedHeight(36)
-        self.btn_check.setCursor(Qt.PointingHandCursor)
-        self.btn_check.setStyleSheet(PRIMARY_BTN_STYLE)
-        self.btn_check.clicked.connect(self._start_check)
-
-        self.btn_install = QPushButton(" 下載並一鍵更新")
-        self.btn_install.setIcon(get_duotone_icon("download", 14, "green"))
-        self.btn_install.setFixedHeight(36)
-        self.btn_install.setCursor(Qt.PointingHandCursor)
-        self.btn_install.setStyleSheet(SUCCESS_BTN_STYLE)
-        self.btn_install.setEnabled(False)
-        self.btn_install.clicked.connect(self._start_online_update)
-
-        self.btn_local_zip = QPushButton(" 本機 ZIP 安全更新")
-        self.btn_local_zip.setIcon(get_duotone_icon("upload", 14, "amber"))
-        self.btn_local_zip.setFixedHeight(36)
-        self.btn_local_zip.setCursor(Qt.PointingHandCursor)
-        self.btn_local_zip.setStyleSheet(AMBER_BTN_STYLE)
-        self.btn_local_zip.setToolTip("直接選擇收到的 YTSC Studio.zip，自動安全替換程式本體並完整保留您的資料")
-        self.btn_local_zip.clicked.connect(self._start_local_zip_update)
+        self.btn_later = QPushButton("稍後再說")
+        self.btn_later.setFixedHeight(36)
+        self.btn_later.setCursor(Qt.PointingHandCursor)
+        self.btn_later.clicked.connect(self.reject)
 
         self.btn_cancel_dl = QPushButton(" 取消下載")
         self.btn_cancel_dl.setIcon(get_duotone_icon("stop", 14, "rose"))
         self.btn_cancel_dl.setFixedHeight(36)
-        self.btn_cancel_dl.setStyleSheet(STOP_BTN_STYLE)
+        self.btn_cancel_dl.setProperty("_ytsc_dark_qss", STOP_BTN_STYLE)
+        self.btn_cancel_dl.setStyleSheet(remap_stylesheet_for_theme(STOP_BTN_STYLE))
         self.btn_cancel_dl.clicked.connect(self._cancel_download)
         self.btn_cancel_dl.hide()
 
-        act_row.addWidget(self.btn_check)
-        act_row.addWidget(self.btn_install, 1)
-        act_row.addWidget(self.btn_local_zip)
+        self.btn_install = QPushButton(" 立即更新")
+        self.btn_install.setIcon(get_duotone_icon("download", 14, "green"))
+        self.btn_install.setFixedHeight(36)
+        self.btn_install.setMinimumWidth(130)
+        self.btn_install.setCursor(Qt.PointingHandCursor)
+        self.btn_install.setProperty("_ytsc_dark_qss", SUCCESS_BTN_STYLE)
+        self.btn_install.setStyleSheet(remap_stylesheet_for_theme(SUCCESS_BTN_STYLE))
+        self.btn_install.setEnabled(bool(info.get("download_url")))
+        self.btn_install.clicked.connect(self._start_online_update)
+
+        act_row.addStretch()
+        act_row.addWidget(self.btn_later)
         act_row.addWidget(self.btn_cancel_dl)
-        sv.addLayout(act_row)
-
-        root.addWidget(stat_card, 1)
-
-        # 雲端更新來源設定卡片（發版者配置）
-        cfg_card = make_card_frame()
-        cv = QVBoxLayout(cfg_card)
-        cv.setContentsMargins(16, 12, 16, 12)
-        cv.setSpacing(8)
-
-        cfg_hdr = QLabel("雲端更新來源設定（支援 GitHub Releases / Google Drive）")
-        cfg_hdr.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {TEXT_PRIMARY};")
-        cv.addWidget(cfg_hdr)
-
-        m_row = QHBoxLayout()
-        m_row.setSpacing(8)
-        m_row.addWidget(QLabel("來源類型："))
-        self.cmb_mode = QComboBox()
-        self.cmb_mode.setFixedHeight(30)
-        self.cmb_mode.addItem("GitHub Releases（推薦：高速直連、免確認頁）", "github")
-        self.cmb_mode.addItem("Google Drive / 雲端 version.json 連結", "json_url")
-        self.cmb_mode.currentIndexChanged.connect(self._on_mode_changed)
-        m_row.addWidget(self.cmb_mode, 1)
-        cv.addLayout(m_row)
-
-        u_row = QHBoxLayout()
-        u_row.setSpacing(8)
-        self.lbl_src = QLabel("倉庫名稱：")
-        self.ed_src = QLineEdit()
-        self.ed_src.setFixedHeight(30)
-        u_row.addWidget(self.lbl_src)
-        u_row.addWidget(self.ed_src, 1)
-        cv.addLayout(u_row)
-
-        self.chk_auto = QCheckBox("啟動軟體時在背景自動靜默檢查更新")
-        cv.addWidget(self.chk_auto)
-
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(8)
-        btn_save = QPushButton(" 儲存來源設定")
-        btn_save.setIcon(get_duotone_icon("check", 14, "green"))
-        btn_save.setFixedHeight(32)
-        btn_save.setCursor(Qt.PointingHandCursor)
-        btn_save.clicked.connect(self._save_cfg_from_ui)
-
-        btn_gen_json = QPushButton(" 匯出發版用 version.json")
-        btn_gen_json.setIcon(get_duotone_icon("edit", 14, "purple"))
-        btn_gen_json.setFixedHeight(32)
-        btn_gen_json.setCursor(Qt.PointingHandCursor)
-        btn_gen_json.setToolTip("一鍵產生標準 version.json 範本，方便上傳至 Google Drive 搭配更新")
-        btn_gen_json.clicked.connect(self._export_version_json_template)
-
-        btn_close = QPushButton("關閉")
-        btn_close.setFixedHeight(32)
-        btn_close.clicked.connect(self.close)
-
-        btn_row.addWidget(btn_save)
-        btn_row.addWidget(btn_gen_json)
-        btn_row.addStretch()
-        btn_row.addWidget(btn_close)
-        cv.addLayout(btn_row)
-
-        root.addWidget(cfg_card)
-
-    def _load_cfg_to_ui(self) -> None:
-        cfg = get_update_cfg(self.main_app)
-        mode = str(cfg.get("mode") or "github")
-        idx = 1 if mode == "json_url" else 0
-        self.cmb_mode.blockSignals(True)
-        self.cmb_mode.setCurrentIndex(idx)
-        self.cmb_mode.blockSignals(False)
-        self._on_mode_changed()
-        self.chk_auto.setChecked(bool(cfg.get("auto_check", True)))
-
-    def _on_mode_changed(self) -> None:
-        cfg = get_update_cfg(self.main_app)
-        mode = str(self.cmb_mode.currentData() or "github")
-        if mode == "github":
-            self.lbl_src.setText("GitHub 倉庫：")
-            self.ed_src.setPlaceholderText("例如：yourname/ytsc-studio 或貼上完整 GitHub 網址")
-            self.ed_src.setText(str(cfg.get("github_repo") or ""))
-        else:
-            self.lbl_src.setText("JSON 連結：")
-            self.ed_src.setPlaceholderText("貼上 Google Drive 的 version.json 分享連結或 HTTPS 直連")
-            self.ed_src.setText(str(cfg.get("json_url") or ""))
-
-    def _save_cfg_from_ui(self, silent: bool = False) -> dict:
-        cfg = get_update_cfg(self.main_app)
-        mode = str(self.cmb_mode.currentData() or "github")
-        cfg["mode"] = mode
-        if mode == "github":
-            cfg["github_repo"] = self.ed_src.text().strip()
-        else:
-            cfg["json_url"] = self.ed_src.text().strip()
-        cfg["auto_check"] = self.chk_auto.isChecked()
-        if self.main_app and hasattr(self.main_app, "save_config"):
-            self.main_app.save_config()
-        if not silent and self.main_app and hasattr(self.main_app, "show_toast"):
-            self.main_app.show_toast("已儲存自動更新來源設定")
-        return cfg
-
-    def _start_check(self) -> None:
-        if self._check_worker is not None and self._check_worker.isRunning():
-            return
-        cfg = self._save_cfg_from_ui(silent=True)
-        self.lbl_status.setText("正在連線檢查最新版本，請稍候...")
-        self.btn_check.setEnabled(False)
-        self.btn_install.setEnabled(False)
-        self._check_worker = UpdateCheckWorker(cfg, APP_VERSION, self)
-        self._check_worker.finished_result.connect(self._apply_check_result)
-        self._check_worker.start()
-
-    def _apply_check_result(self, res: dict) -> None:
-        self._latest_info = res
-        self.btn_check.setEnabled(True)
-        if not res.get("ok"):
-            self.lbl_status.setText(f"無法取得更新資訊：{res.get('error', '未知錯誤')}")
-            self.btn_install.setEnabled(False)
-            return
-
-        latest = str(res.get("latest_version") or APP_VERSION)
-        pub = f"（發佈日期：{res['published_at']}）" if res.get("published_at") else ""
-        self.txt_notes.setPlainText(str(res.get("notes") or ""))
-        if res.get("has_update"):
-            if res.get("download_url"):
-                self.lbl_status.setText(f"發現新版本 v{latest}！{pub} — 點擊下方即可自動下載並保留資料更新。")
-                self.btn_install.setEnabled(True)
-            else:
-                self.lbl_status.setText(f"發現新版本 v{latest}，但尚未附加下載連結（{res.get('error', '')}）。")
-                self.btn_install.setEnabled(False)
-        else:
-            self.lbl_status.setText(f"目前已是最新版本（v{APP_VERSION}）{pub}")
-            self.btn_install.setEnabled(False)
-
-        if self.main_app and hasattr(self.main_app, "_on_update_check_result"):
-            self.main_app._on_update_check_result(res, from_dialog=True)
+        act_row.addWidget(self.btn_install)
+        root.addLayout(act_row)
 
     def _start_online_update(self) -> None:
         if not self._latest_info or not self._latest_info.get("download_url"):
@@ -785,49 +620,27 @@ class UpdateManagerDialog(QDialog):
             QMessageBox.information(
                 self,
                 "開發模式提示",
-                "目前是以 Python 原始碼方式執行（非打包版 YTSC Studio.exe）。\n\n"
-                "請打包成 YTSC Studio.exe 後再使用一鍵覆蓋更新，避免覆寫您的開發原始碼。",
+                "目前是以 Python 原始碼方式執行（非打包版 YTSC Studio.exe），打包版將直接下載並一鍵無痛更新。",
             )
             return
-        self._run_download_worker(
-            source=str(self._latest_info["download_url"]),
-            is_local_zip=False,
-            expected_size=int(self._latest_info.get("asset_size") or 0),
-        )
-
-    def _start_local_zip_update(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
-            self,
-            "選擇 YTSC Studio 更新壓縮檔 (.zip)",
-            "",
-            "ZIP 壓縮檔 (*.zip)",
-        )
-        if not path:
-            return
-        if not getattr(sys, "frozen", False):
-            QMessageBox.information(
-                self,
-                "開發模式提示",
-                "目前是以 Python 原始碼方式執行（非打包版 YTSC Studio.exe）。\n"
-                "打包後使用此功能可一鍵安全套用本機 ZIP 更新且絕不覆蓋個人資料。",
-            )
-            return
-        self._run_download_worker(source=path, is_local_zip=True)
-
-    def _run_download_worker(self, source: str, is_local_zip: bool, expected_size: int = 0) -> None:
         if self._dl_worker is not None and self._dl_worker.isRunning():
             return
         self.progress_bar.setValue(0)
-        self.progress_bar.setRange(0, 0 if is_local_zip else 100)
+        self.progress_bar.setRange(0, 100)
         self.progress_bar.show()
-        self.lbl_dl_detail.setText("正在準備更新...")
+        self.lbl_dl_detail.setText("正在連線下載新版更新包...")
         self.lbl_dl_detail.show()
-        self.btn_check.setEnabled(False)
         self.btn_install.setEnabled(False)
-        self.btn_local_zip.setEnabled(False)
+        self.btn_later.hide()
         self.btn_cancel_dl.show()
 
-        self._dl_worker = UpdateDownloadWorker(source, is_local_zip, self._staging_dir, expected_size, self)
+        self._dl_worker = UpdateDownloadWorker(
+            source=str(self._latest_info["download_url"]),
+            is_local_zip=False,
+            staging_dir=self._staging_dir,
+            expected_size=int(self._latest_info.get("asset_size") or 0),
+            parent=self,
+        )
         self._dl_worker.progress_changed.connect(self._on_dl_progress)
         self._dl_worker.status_changed.connect(self.lbl_dl_detail.setText)
         self._dl_worker.finished_staging.connect(self._on_staging_finished)
@@ -849,22 +662,20 @@ class UpdateManagerDialog(QDialog):
 
     def _on_staging_finished(self, ok: bool, payload_root: str, exe_name: str, err: str) -> None:
         self.btn_cancel_dl.hide()
-        self.btn_check.setEnabled(True)
-        self.btn_local_zip.setEnabled(True)
-        self.btn_install.setEnabled(bool(self._latest_info and self._latest_info.get("has_update") and self._latest_info.get("download_url")))
+        self.btn_later.show()
+        self.btn_install.setEnabled(bool(self._latest_info and self._latest_info.get("download_url")))
 
         if not ok:
             self.progress_bar.hide()
             self.lbl_dl_detail.setText(f"更新未套用：{err}")
             if "取消" not in err:
-                QMessageBox.warning(self, "更新失敗", f"更新未能套用（您原本的程式與資料皆未受影響）：\n\n{err}")
+                QMessageBox.warning(self, "更新失敗", f"更新未能套用（原本的程式與資料皆未受影響）：\n\n{err}")
             return
 
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(100)
-        self.lbl_dl_detail.setText("更新驗證完成！正在備份資料並重新啟動套用新版...")
+        self.lbl_dl_detail.setText("驗證完成！正在備份資料並自動重啟套用新版...")
 
-        # 更新前自動執行一次安全資料備份並同步存檔
         try:
             if self.main_app and hasattr(self.main_app, "backup_manager"):
                 self.main_app.backup_manager.create_backup(tag="pre_update")
@@ -889,23 +700,3 @@ class UpdateManagerDialog(QDialog):
         self.accept()
         if self.main_app is not None:
             self.main_app.close()
-
-    def _export_version_json_template(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(
-            self,
-            "匯出發版用 version.json",
-            "version.json",
-            "JSON (*.json)",
-        )
-        if not path:
-            return
-        tpl = {
-            "version": APP_VERSION,
-            "download_url": "https://drive.google.com/file/d/請替換成新版ZIP的GoogleDrive檔案ID/view?usp=sharing",
-            "notes": f"YTSC Studio v{APP_VERSION} 更新內容：\n1. 新增功能與效能優化\n2. 修復已知問題",
-            "published_at": time.strftime("%Y-%m-%d"),
-        }
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(tpl, f, ensure_ascii=False, indent=2)
-        if self.main_app and hasattr(self.main_app, "show_toast"):
-            self.main_app.show_toast(f"已匯出發版範本：{os.path.basename(path)}")

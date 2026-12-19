@@ -424,7 +424,7 @@ QPushButton[nav="true"]:hover {{
 }}
 QPushButton[nav="true"][active="true"] {{
     background-color: {BG_ELEVATED};
-    border-left: 2px solid {TEXT_PRIMARY};
+    border-left: 2px solid transparent;
     color: #ffffff;
 }}
 """

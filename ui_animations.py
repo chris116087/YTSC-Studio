@@ -33,7 +33,7 @@ class SidebarNavIndicator(QWidget):
         self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self._color = QColor(color)
-        self.setFixedSize(2, 22)
+        self.setFixedSize(3, 24)
         self._anim: Optional[QPropertyAnimation] = None
         self._target_btn: Optional[QWidget] = None
         self.hide()
@@ -49,7 +49,7 @@ class SidebarNavIndicator(QWidget):
         btn_pos = btn.pos()
         target_h = max(18, min(26, btn.height() - 16))
         self.setFixedHeight(target_h)
-        target_x = btn_pos.x() + 2
+        target_x = btn_pos.x() + 1
         target_y = btn_pos.y() + (btn.height() - target_h) // 2
         target_pt = QPoint(target_x, target_y)
 

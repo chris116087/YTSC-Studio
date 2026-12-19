@@ -939,9 +939,9 @@ class SCApp(QWidget):
 
     def _get_nav_indicator_color(self, idx: int) -> str:
         if self.ui_theme == "light":
-            palette = ["#23262d", "#2b6470", "#2e6b48", "#993e4e", "#855814", "#694d7a"]
+            palette = ["#3b5d8a", "#2b6470", "#2e6b48", "#993e4e", "#855814", "#694d7a"]
         else:
-            palette = getattr(self, "_nav_indicator_colors", ["#ecebe8", "#c8b9a6", "#90b09b", "#b8828b", "#cbb899", "#b0a2b8"])
+            palette = getattr(self, "_nav_indicator_colors", ["#8fb2d9", "#7db8c4", "#90b09b", "#c98b96", "#d4be98", "#b39fc4"])
         return palette[idx] if 0 <= idx < len(palette) else palette[0]
 
     def _refresh_nav_indicator_color(self) -> None:
@@ -1013,15 +1013,15 @@ class SCApp(QWidget):
 
         # 品牌標頭（藝廊畫冊極簡排版）
         brand_row = QHBoxLayout()
-        brand_row.setSpacing(8)
+        brand_row.setSpacing(6)
         lbl_brand = QLabel("YTSC STUDIO")
         lbl_brand.setStyleSheet(
-            f"font-size: 14px; font-weight: 600; letter-spacing: 1.6px; color: {TEXT_PRIMARY}; background: transparent;"
+            f"font-size: 13px; font-weight: 600; letter-spacing: 1.0px; color: {TEXT_PRIMARY}; background: transparent;"
         )
         lbl_ver = QLabel(f"v{APP_VERSION}")
         lbl_ver.setStyleSheet(
-            f"font-size: 10px; font-weight: 500; letter-spacing: 0.6px; color: {TEXT_MUTED}; "
-            f"background-color: transparent; border: 1px solid {BORDER_SUBTLE}; border-radius: 0px; padding: 1px 6px;"
+            f"font-size: 10px; font-weight: 500; letter-spacing: 0.4px; color: {TEXT_MUTED}; "
+            f"background-color: transparent; border: 1px solid {BORDER_SUBTLE}; border-radius: 0px; padding: 1px 5px;"
         )
         brand_row.addWidget(lbl_brand)
         brand_row.addWidget(lbl_ver)
@@ -1034,9 +1034,9 @@ class SCApp(QWidget):
         )
         sb_v.addWidget(lbl_sub_brand)
 
-        # 導覽按鈕清單（藝廊低飽和向量圖示 + 2px 垂直左線指示器）
+        # 導覽按鈕清單（藝廊低飽和向量圖示 + 單一彩色垂直左線指示器）
         self.nav_buttons = []
-        self._nav_indicator_colors = ["#ecebe8", "#c8b9a6", "#90b09b", "#b8828b", "#cbb899", "#b0a2b8"]
+        self._nav_indicator_colors = ["#8fb2d9", "#7db8c4", "#90b09b", "#c98b96", "#d4be98", "#b39fc4"]
         nav_defs = [
             (" 控制台", "home", "blue", 0),
             (" SC 瀑布流", "waterfall", "cyan", 1),
@@ -1199,12 +1199,7 @@ class SCApp(QWidget):
                 widget.blockSignals(False)
 
         self.apply_language_texts()
-        QTimer.singleShot(
-            0,
-            lambda: self.nav_indicator.move_to_button(
-                self.nav_buttons[0], self._get_nav_indicator_color(0), animate=False
-            ),
-        )
+        QTimer.singleShot(0, self._refresh_nav_indicator_color)
 
     def switch_nav_page(self, idx: int) -> None:
         prev_idx = self.content_stack.currentIndex()
@@ -2226,8 +2221,30 @@ class SCApp(QWidget):
         dlg.exec_()
 
     def open_update_manager(self) -> None:
-        dlg = UpdateManagerDialog(self, cached_result=self._latest_update_info, parent=self)
-        dlg.exec_()
+        # 若先前已偵測到新版本，直接彈出極簡「立即更新」提示窗
+        cached = self._latest_update_info
+        if isinstance(cached, dict) and cached.get("ok") and cached.get("has_update") and cached.get("download_url"):
+            dlg = UpdateManagerDialog(self, cached_result=cached, parent=self)
+            dlg.exec_()
+            return
+
+        # 否則點一下直接背景檢查並以輕量通知回報（無新版不彈大視窗）
+        cfg = get_update_cfg(self)
+        if not has_configured_update_source(cfg):
+            self.show_toast(f"目前已是最新版本（v{APP_VERSION}）")
+            return
+        if self._startup_update_worker is not None and self._startup_update_worker.isRunning():
+            self.show_toast("正在檢查最新版本中，請稍候...")
+            return
+        if hasattr(self, "btn_check_update"):
+            self.btn_check_update.setText(" 檢查更新中...")
+            self.btn_check_update.setEnabled(False)
+        self.show_toast("正在檢查最新版本...")
+        self._startup_update_worker = UpdateCheckWorker(cfg, APP_VERSION, self)
+        self._startup_update_worker.finished_result.connect(
+            lambda res: self._on_update_check_result(res, manual=True)
+        )
+        self._startup_update_worker.start()
 
     def _maybe_auto_check_updates(self) -> None:
         cfg = get_update_cfg(self)
@@ -2237,26 +2254,44 @@ class SCApp(QWidget):
             return
         self._startup_update_worker = UpdateCheckWorker(cfg, APP_VERSION, self)
         self._startup_update_worker.finished_result.connect(
-            lambda res: self._on_update_check_result(res, from_dialog=False)
+            lambda res: self._on_update_check_result(res, manual=False)
         )
         self._startup_update_worker.start()
 
-    def _on_update_check_result(self, res: dict, from_dialog: bool = False) -> None:
+    def _on_update_check_result(self, res: dict, manual: bool = False, from_dialog: bool = False) -> None:
         self._latest_update_info = res
+        if hasattr(self, "btn_check_update"):
+            self.btn_check_update.setEnabled(True)
         if not isinstance(res, dict) or not res.get("ok"):
+            if hasattr(self, "btn_check_update"):
+                self.btn_check_update.setText(f" 檢查更新 · v{APP_VERSION}")
+                self.btn_check_update.setIcon(get_duotone_icon("download", 15, "blue"))
+                self.btn_check_update.setProperty("_ytsc_dark_qss", "font-size: 12px;")
+                self.btn_check_update.setStyleSheet("font-size: 12px;")
+            if manual:
+                self.show_toast("目前無法連線檢查更新，請稍後再試")
             return
-        if res.get("has_update"):
+
+        if res.get("has_update") and res.get("download_url"):
             latest = str(res.get("latest_version") or "")
             if hasattr(self, "btn_check_update"):
                 self.btn_check_update.setText(f" 發現新版 v{latest}！")
                 self.btn_check_update.setIcon(get_duotone_icon("sparkle", 15, "amber"))
-                self.btn_check_update.setStyleSheet(AMBER_BTN_STYLE)
-            if not from_dialog:
-                self.show_toast(f"發現新版本 v{latest}！點左下「發現新版」即可保留資料一鍵更新")
-        elif hasattr(self, "btn_check_update"):
-            self.btn_check_update.setText(f" 檢查更新 · v{APP_VERSION}")
-            self.btn_check_update.setIcon(get_duotone_icon("download", 15, "blue"))
-            self.btn_check_update.setStyleSheet("font-size: 12px;")
+                self.btn_check_update.setProperty("_ytsc_dark_qss", AMBER_BTN_STYLE)
+                self.btn_check_update.setStyleSheet(remap_stylesheet_for_theme(AMBER_BTN_STYLE))
+            if manual:
+                dlg = UpdateManagerDialog(self, cached_result=res, parent=self)
+                dlg.exec_()
+            elif not from_dialog:
+                self.show_toast(f"發現新版本 v{latest}！點左下「發現新版」即可一鍵更新")
+        else:
+            if hasattr(self, "btn_check_update"):
+                self.btn_check_update.setText(f" 檢查更新 · v{APP_VERSION}")
+                self.btn_check_update.setIcon(get_duotone_icon("download", 15, "blue"))
+                self.btn_check_update.setProperty("_ytsc_dark_qss", "font-size: 12px;")
+                self.btn_check_update.setStyleSheet("font-size: 12px;")
+            if manual:
+                self.show_toast(f"目前已是最新版本（v{APP_VERSION}）")
 
     # ==========================================
     # Page 4: 觀眾管理（極簡減法設計：工具收斂 + 三層檔案卡）
