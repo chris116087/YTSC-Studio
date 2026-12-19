@@ -46,7 +46,10 @@ binaries += collect_dynamic_libs('ctranslate2')
 binaries += collect_dynamic_libs('av')
 binaries += collect_dynamic_libs('tokenizers')
 
-hiddenimports += collect_submodules('onnxruntime')
+hiddenimports += collect_submodules(
+    'onnxruntime',
+    filter=lambda name: not name.startswith(('onnxruntime.quantization', 'onnxruntime.tools', 'onnxruntime.transformers')),
+)
 hiddenimports += collect_submodules('av')
 
 a = Analysis(
@@ -68,6 +71,9 @@ a = Analysis(
         'scipy',
         'pytest',
         'tkinter',
+        'onnxruntime.quantization',
+        'onnxruntime.tools',
+        'onnxruntime.transformers',
     ],
     noarchive=False,
     optimize=0,
