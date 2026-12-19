@@ -30,7 +30,7 @@ if (-not (Test-Path (Join-Path $distDir "YTSC Studio.exe"))) {
     throw "找不到 $distDir\YTSC Studio.exe"
 }
 
-# 3. 補入可攜式 ffmpeg.exe（供 BGM 串流與歌回 YouTube 下載使用）
+# 3. 補入可攜式 ffmpeg.exe（供 BGM 串流與歌回 YouTube 下載使用；bgm_player 無 ffprobe 時會自動以 ffmpeg -i 讀取長度，省下 70+ MB 壓縮體積）
 $ffSrc = "C:\Users\chris\scoop\apps\ffmpeg\current\bin\ffmpeg.exe"
 if (-not (Test-Path $ffSrc)) {
     $cmdFf = Get-Command ffmpeg -ErrorAction SilentlyContinue
@@ -40,11 +40,7 @@ if ($ffSrc -and (Test-Path $ffSrc)) {
     $binDir = Join-Path $distDir "bin"
     New-Item -ItemType Directory -Force -Path $binDir | Out-Null
     Copy-Item -Force $ffSrc (Join-Path $binDir "ffmpeg.exe")
-    $ffpSrc = Join-Path (Split-Path $ffSrc) "ffprobe.exe"
-    if (Test-Path $ffpSrc) {
-        Copy-Item -Force $ffpSrc (Join-Path $binDir "ffprobe.exe")
-    }
-    Write-Host "已附帶可攜式 ffmpeg 到 dist\YTSC Studio\bin" -ForegroundColor Green
+    Write-Host "已附帶可攜式 ffmpeg.exe 到 dist\YTSC Studio\bin" -ForegroundColor Green
 }
 
 # 4. 確保打包資料夾內不含任何使用者私密資料
@@ -58,13 +54,36 @@ if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
 python -c "import os, zipfile; src=r'$distDir'; dst=r'$zipPath'; zf=zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED, compresslevel=6); [zf.write(os.path.join(r,f), os.path.relpath(os.path.join(r,f), os.path.dirname(src))) for r,_,fs in os.walk(src) for f in fs]; zf.close(); print('ZIP_MB=', round(os.path.getsize(dst)/1048576, 1))"
 if ($LASTEXITCODE -ne 0) { throw "壓縮 ZIP 失敗" }
 
-# 6. 發佈至 GitHub Releases
+# 6. 發佈至 GitHub Releases（先建 Release 再上傳 ZIP 並附 3 次自動重試，抗網路波動）
 $gh = "C:\Program Files\GitHub CLI\gh.exe"
 if (-not (Test-Path $gh)) { $gh = "gh" }
 if (-not $Notes) {
     $Notes = "YTSC Studio $tag 正式發行版。`n`n- 固定執行檔名稱 YTSC Studio.exe（OBS 視窗擷取免重設）`n- 支援軟體內一鍵自動更新，更新過程 100% 保留個人設定、觀眾資料與歌庫。"
 }
 
-& $gh release create $tag $zipPath --title "YTSC Studio $tag" --notes $Notes --latest
-if ($LASTEXITCODE -ne 0) { throw "GitHub Release 發佈失敗" }
+$notesFile = Join-Path $env:TEMP "ytsc_release_notes_$ver.md"
+Set-Content -Path $notesFile -Value $Notes -Encoding UTF8
+
+# 若已有同版號舊 Release 則直接沿用，否則建立新 Release（不含附件，秒完成）
+& $gh release view $tag 2>$null | Out-Null
+if ($LASTEXITCODE -ne 0) {
+    & $gh release create $tag --title "YTSC Studio $tag" --notes-file $notesFile --latest
+    if ($LASTEXITCODE -ne 0) { throw "建立 GitHub Release $tag 失敗" }
+} else {
+    & $gh release edit $tag --title "YTSC Studio $tag" --notes-file $notesFile --draft=false --latest
+}
+Remove-Item -Force $notesFile -ErrorAction SilentlyContinue
+
+$uploaded = $false
+for ($attempt = 1; $attempt -le 3; $attempt++) {
+    Write-Host "正在上傳 $zipName 至 GitHub Release $tag（第 $attempt/3 次）..." -ForegroundColor Cyan
+    & $gh release upload $tag $zipPath --clobber
+    if ($LASTEXITCODE -eq 0) {
+        $uploaded = $true
+        break
+    }
+    Write-Host "上傳遇到暫時性中斷，3 秒後自動重試..." -ForegroundColor Yellow
+    Start-Sleep -Seconds 3
+}
+if (-not $uploaded) { throw "GitHub Release ZIP 上傳失敗（已重試 3 次）" }
 Write-Host "=== 已成功發佈 YTSC Studio $tag 至 GitHub Releases！ ===" -ForegroundColor Green
