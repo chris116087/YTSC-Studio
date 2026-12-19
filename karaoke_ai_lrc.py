@@ -142,7 +142,7 @@ def download_file_parallel(
         try:
             probe_req = urllib.request.Request(
                 cur_url,
-                headers={"User-Agent": "YTSC-Studio/1.0.1", "Range": "bytes=0-0"},
+                headers={"User-Agent": "YTSC-Studio/1.0.2", "Range": "bytes=0-0"},
             )
             with urllib.request.urlopen(probe_req, timeout=20) as pr:
                 final_url = pr.geturl()
@@ -186,7 +186,7 @@ def download_file_parallel(
                             creq = urllib.request.Request(
                                 final_url,
                                 headers={
-                                    "User-Agent": "YTSC-Studio/1.0.1",
+                                    "User-Agent": "YTSC-Studio/1.0.2",
                                     "Range": f"bytes={s_pos}-{e_pos}",
                                 },
                             )
@@ -277,7 +277,7 @@ def download_file_parallel(
                     raise RuntimeError(f"已取消{label}")
         else:
             try:
-                req = urllib.request.Request(cur_url, headers={"User-Agent": "YTSC-Studio/1.0.1"})
+                req = urllib.request.Request(cur_url, headers={"User-Agent": "YTSC-Studio/1.0.2"})
                 with urllib.request.urlopen(req, timeout=45) as resp, open(tmp, "wb") as f:
                     while True:
                         if cancel_event and cancel_event.is_set():
@@ -1188,7 +1188,7 @@ def install_cuda_runtime_to_local(
         if progress_cb:
             progress_cb(int(done_mb * 90.0 / total_est), f"正在查詢 {pkg_name} 官方下載位址...")
         meta_url = f"https://pypi.org/pypi/{pkg_name}/{ver}/json"
-        req = urllib.request.Request(meta_url, headers={"User-Agent": "YTSC-Studio/1.0.1"})
+        req = urllib.request.Request(meta_url, headers={"User-Agent": "YTSC-Studio/1.0.2"})
         with urllib.request.urlopen(req, timeout=25) as resp:
             meta = json.loads(resp.read().decode("utf-8"))
         win_urls = [u for u in meta.get("urls", []) if "win_amd64" in u.get("filename", "")]
