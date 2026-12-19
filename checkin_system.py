@@ -11,7 +11,7 @@ import os
 import threading
 import time
 import weakref
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 try:
     import numpy as np
@@ -94,12 +94,118 @@ from utils import BoundedLRUCache, format_display_name, get_http_session
 
 DEFAULT_CHECKIN_MILESTONES: List[dict] = [
     {"count": 1, "title": "初訪旅人"},
+    {"count": 3, "title": "微微熟悉"},
     {"count": 5, "title": "熟面孔"},
     {"count": 10, "title": "忠實聽眾"},
-    {"count": 30, "title": "常駐夥伴"},
+    {"count": 20, "title": "常駐夥伴"},
     {"count": 50, "title": "黃金鐵粉"},
     {"count": 100, "title": "傳奇守護者"},
 ]
+
+# 5 階漸進式里程碑視覺規格（從低調啟程到靜奢典藏，隨門檻逐步升級質感與層次）
+MILESTONE_TIER_SPECS: Dict[int, dict] = {
+    1: {
+        "roman": "TIER I",
+        "name": "啟程",
+        "accent": "#adb6c4",
+        "accent_hi": "#d6dce6",
+        "light_ink": "#4d5666",
+        "bg_a": (24, 26, 31, 238),
+        "bg_b": (29, 31, 36, 240),
+        "bar_w": 2.6,
+        "halo_alpha": 24,
+        "sheen_alpha": 14,
+        "double_border": False,
+        "corner_ticks": False,
+        "hold_bonus": 0.8,
+    },
+    2: {
+        "roman": "TIER II",
+        "name": "熟絡",
+        "accent": "#76b89c",
+        "accent_hi": "#b4e0cb",
+        "light_ink": "#277355",
+        "bg_a": (21, 26, 26, 242),
+        "bg_b": (24, 31, 29, 244),
+        "bar_w": 3.0,
+        "halo_alpha": 36,
+        "sheen_alpha": 20,
+        "double_border": False,
+        "corner_ticks": False,
+        "hold_bonus": 1.2,
+    },
+    3: {
+        "roman": "TIER III",
+        "name": "陪伴",
+        "accent": "#79a8d8",
+        "accent_hi": "#bfd8f2",
+        "light_ink": "#2a5d91",
+        "bg_a": (20, 23, 31, 244),
+        "bg_b": (24, 28, 38, 246),
+        "bar_w": 3.4,
+        "halo_alpha": 46,
+        "sheen_alpha": 26,
+        "double_border": True,
+        "corner_ticks": False,
+        "hold_bonus": 1.6,
+    },
+    4: {
+        "roman": "TIER IV",
+        "name": "榮耀",
+        "accent": "#cfa968",
+        "accent_hi": "#f0d9a8",
+        "light_ink": "#8c651c",
+        "bg_a": (22, 21, 20, 246),
+        "bg_b": (30, 27, 22, 248),
+        "bar_w": 3.8,
+        "halo_alpha": 58,
+        "sheen_alpha": 32,
+        "double_border": True,
+        "corner_ticks": True,
+        "hold_bonus": 2.0,
+    },
+    5: {
+        "roman": "TIER V",
+        "name": "典藏",
+        "accent": "#dfb09a",
+        "accent_hi": "#f7dfc2",
+        "light_ink": "#94464e",
+        "bg_a": (24, 19, 21, 248),
+        "bg_b": (33, 25, 24, 250),
+        "bar_w": 4.2,
+        "halo_alpha": 72,
+        "sheen_alpha": 40,
+        "double_border": True,
+        "corner_ticks": True,
+        "hold_bonus": 2.6,
+    },
+}
+
+
+def compute_milestone_tier(level_idx: int, total_levels: int) -> int:
+    if level_idx <= 0:
+        return 1
+    if total_levels <= 5:
+        return max(1, min(5, level_idx))
+    return max(1, min(5, 1 + int(round((level_idx - 1) * 4.0 / max(1, total_levels - 1)))))
+
+
+def resolve_tier_colors(tier: int, cfg_milestone_color: str = "") -> Tuple[QColor, QColor, dict]:
+    """依里程碑階級 (1..5) 回傳 (主色, 亮色, 規格字典)；Tier 4 會自然融合使用者自訂里程碑色。"""
+    t = max(1, min(5, int(tier or 1)))
+    spec = MILESTONE_TIER_SPECS[t]
+    base = QColor(spec["accent"])
+    hi = QColor(spec["accent_hi"])
+    if t == 4 and cfg_milestone_color:
+        custom = QColor(str(cfg_milestone_color))
+        if custom.isValid():
+            base = custom
+            hi = QColor(
+                min(255, int(custom.red() * 0.65 + 235 * 0.35)),
+                min(255, int(custom.green() * 0.65 + 212 * 0.35)),
+                min(255, int(custom.blue() * 0.60 + 158 * 0.40)),
+            )
+    return base, hi, spec
 
 _CHECKIN_AVATAR_CACHE = BoundedLRUCache(maxsize=256)
 _CHECKIN_AVATAR_PENDING: set = set()
@@ -130,23 +236,27 @@ def get_checkin_cfg(main_app) -> dict:
 
 
 class _CheckinMilestoneSFX:
-    """里程碑解鎖極簡現代音效（三音溫潤電鋼琴／琉璃和弦＋輕柔空間殘響，零外部音檔依賴）。"""
+    """漸進式里程碑解鎖音效（Tier 1 輕柔雙音 → Tier 5 豐潤六音殿堂和弦，零外部音檔依賴）。"""
 
     _SR = 44100
 
     def __init__(self):
-        self._chime = None
-        self._ready = False
+        self._chimes: Dict[int, object] = {}
         self._lock = threading.Lock()
 
-    def _ensure_ready(self) -> None:
-        if self._ready or np is None:
-            return
+    def _get_tier_chime(self, tier: int):
+        t = max(1, min(5, int(tier or 2)))
+        if np is None:
+            return None
+        cached = self._chimes.get(t)
+        if cached is not None:
+            return cached
         with self._lock:
-            if self._ready or np is None:
-                return
-            self._chime = self._synth_milestone_fanfare()
-            self._ready = True
+            cached = self._chimes.get(t)
+            if cached is None:
+                cached = self._synth_milestone_fanfare(t)
+                self._chimes[t] = cached
+            return cached
 
     @classmethod
     def _velvet_bell_note(cls, freq: float, dur: float, amp: float, pan: float = 0.0):
@@ -181,17 +291,51 @@ class _CheckinMilestoneSFX:
         return out
 
     @classmethod
-    def _synth_milestone_fanfare(cls):
-        # 極簡現代 Emaj9 三音琉璃和弦：E5 -> B5 -> F#6（乾淨、柔和、高質感不吵雜）
-        dur = 1.28
+    def _synth_milestone_fanfare(cls, tier: int = 2):
+        # 依 Tier 1..5 漸進增加音符層次、和聲張力與殘響空間感
+        if tier == 1:
+            dur, wet = 0.85, 0.16
+            notes = [
+                (0.000, 587.33, 0.65, 0.30, -0.15),  # D5
+                (0.090, 880.00, 0.72, 0.28, +0.15),  # A5
+            ]
+        elif tier == 2:
+            dur, wet = 1.15, 0.20
+            notes = [
+                (0.000, 659.25, 0.78, 0.32, -0.22),  # E5
+                (0.090, 987.77, 0.88, 0.30, +0.18),  # B5
+                (0.185, 1318.51, 0.92, 0.26, 0.00),  # E6
+            ]
+        elif tier == 3:
+            dur, wet = 1.38, 0.24
+            notes = [
+                (0.000, 523.25, 0.88, 0.30, -0.28),  # C5
+                (0.085, 659.25, 0.92, 0.30, -0.10),  # E5
+                (0.175, 987.77, 1.00, 0.30, +0.14),  # B5
+                (0.265, 1479.98, 1.05, 0.26, +0.26), # F#6
+            ]
+        elif tier == 4:
+            dur, wet = 1.60, 0.28
+            notes = [
+                (0.000, 440.00, 1.15, 0.28, -0.32),  # A4
+                (0.080, 659.25, 1.10, 0.30, -0.16),  # E5
+                (0.165, 830.61, 1.15, 0.30, +0.04),  # G#5
+                (0.250, 987.77, 1.20, 0.28, +0.20),  # B5
+                (0.340, 1661.22, 1.22, 0.24, 0.00),  # G#6
+            ]
+        else:
+            dur, wet = 1.95, 0.34
+            notes = [
+                (0.000, 329.63, 1.55, 0.26, -0.35),  # E4 (warm bass)
+                (0.070, 493.88, 1.40, 0.28, -0.22),  # B4
+                (0.145, 659.25, 1.38, 0.30, -0.06),  # E5
+                (0.220, 830.61, 1.38, 0.30, +0.10),  # G#5
+                (0.300, 1244.51, 1.42, 0.28, +0.24), # D#6
+                (0.385, 1975.53, 1.50, 0.24, 0.00),  # B6 (celesta shimmer)
+            ]
+
         n = int(cls._SR * dur)
         buf = np.zeros((n, 2), dtype=np.float32)
-
-        notes = [
-            (0.000, 659.25, 0.85, 0.34, -0.22),  # E5
-            (0.095, 987.77, 0.95, 0.32, +0.18),  # B5
-            (0.195, 1479.98, 1.05, 0.28, 0.00),  # F#6
-        ]
         for st, freq, ndur, amp, pan in notes:
             idx = int(st * cls._SR)
             seg = cls._velvet_bell_note(freq, ndur, amp, pan=pan)
@@ -199,24 +343,24 @@ class _CheckinMilestoneSFX:
             if end > idx:
                 buf[idx:end] += seg[: end - idx]
 
-        buf = cls._studio_reverb(buf, wet=0.22)
-        fade_n = min(n, int(cls._SR * 0.14))
+        buf = cls._studio_reverb(buf, wet=wet)
+        fade_n = min(n, int(cls._SR * 0.16))
         if fade_n > 0:
             buf[-fade_n:] *= np.linspace(1.0, 0.0, fade_n, dtype=np.float32)[:, None]
         peak = float(np.max(np.abs(buf))) or 1.0
-        return (buf / max(1.0, peak * 1.2)).astype(np.float32)
+        return (buf / max(1.0, peak * 1.18)).astype(np.float32)
 
-    def play_milestone(self, volume: float = 0.68) -> None:
+    def play_milestone(self, volume: float = 0.68, tier: int = 2) -> None:
         if sd is None or np is None or volume <= 0.01:
             return
-        self._ensure_ready()
-        if self._chime is None:
+        chime = self._get_tier_chime(tier)
+        if chime is None:
             return
         vol = max(0.0, min(1.0, float(volume)))
 
         def _worker():
             try:
-                sd.play(self._chime * vol, self._SR, blocking=False)
+                sd.play(chime * vol, self._SR, blocking=False)
             except Exception:
                 pass
 
@@ -242,6 +386,8 @@ class CheckinEngine(QObject):
         self._seen_vkeys: set = set()
         self._recent_events: List[dict] = []
         self._test_seq: int = 0
+        self._test_ms_idx: int = 0
+        self._auto_history_synced: bool = False
 
     def active_session_id(self) -> str:
         if self._manual_session_id:
@@ -254,14 +400,37 @@ class CheckinEngine(QObject):
             return self._manual_session_title or self._manual_session_id
         return getattr(self.main_app, "current_session_title", "") or self.active_session_id()
 
+    def sync_from_audience_history(self) -> dict:
+        """從觀眾管理（audience.db）歷史場次紀錄回補簽到、連簽與漸進稱號，並刷新本場名單。"""
+        db = getattr(self.main_app, "audience_db", None)
+        if db is None or not hasattr(db, "sync_checkins_from_audience_history"):
+            return {"sessions_total": 0, "sessions_added": 0, "records_added": 0, "total_records": 0, "total_viewers": 0}
+        cfg = get_checkin_cfg(self.main_app)
+        res = db.sync_checkins_from_audience_history(milestones=cfg.get("milestones"))
+        self._auto_history_synced = True
+        # 重新載入本場快取
+        self._tracked_session_id = ""
+        self._ensure_session_sync()
+        return res
+
     def _ensure_session_sync(self) -> str:
+        db = getattr(self.main_app, "audience_db", None)
+        # 若觀眾管理已有尚未同步的歷史場次，首次存取時自動回補一次（冪等且不重複計數）
+        if not self._auto_history_synced and db is not None and hasattr(db, "count_unsynced_audience_sessions"):
+            self._auto_history_synced = True
+            try:
+                if db.count_unsynced_audience_sessions() > 0:
+                    cfg = get_checkin_cfg(self.main_app)
+                    db.sync_checkins_from_audience_history(milestones=cfg.get("milestones"))
+            except Exception:
+                pass
+
         sid = self.active_session_id()
         if sid != self._tracked_session_id:
             self._tracked_session_id = sid
             self._seen_vkeys.clear()
             self._recent_events.clear()
             # 從 DB 預載本場次已簽到名單（重開程式續播時不重複彈出已簽過的人）
-            db = getattr(self.main_app, "audience_db", None)
             if db is not None:
                 cfg = get_checkin_cfg(self.main_app)
                 rows = db.get_session_checkins(sid, milestones=cfg.get("milestones"))
@@ -326,32 +495,62 @@ class CheckinEngine(QObject):
         return ev
 
     def trigger_test_checkin(self, milestone: bool = False) -> dict:
-        """發射一筆不寫入資料庫的測試簽到通知，方便在 OBS 調整位置與配色。"""
+        """發射一筆不寫入資料庫的測試簽到通知；里程碑模式會依階級由淺入深輪播預覽。"""
         self._test_seq += 1
         cfg = get_checkin_cfg(self.main_app)
-        ms_list = cfg.get("milestones") or DEFAULT_CHECKIN_MILESTONES
+        ms_list = sorted(
+            [m for m in (cfg.get("milestones") or DEFAULT_CHECKIN_MILESTONES) if isinstance(m, dict)],
+            key=lambda x: int(x.get("count", 0) or 0),
+        )
+        if not ms_list:
+            ms_list = list(DEFAULT_CHECKIN_MILESTONES)
+
         if milestone:
-            pick = ms_list[min(len(ms_list) - 1, 2)] if ms_list else {"count": 10, "title": "忠實聽眾"}
+            idx = self._test_ms_idx % len(ms_list)
+            self._test_ms_idx += 1
+            pick = ms_list[idx]
             cnt = int(pick.get("count", 10) or 10)
             tl = str(pick.get("title") or "忠實聽眾")
+            nxt = ms_list[idx + 1] if idx + 1 < len(ms_list) else None
+            tier = compute_milestone_tier(idx + 1, len(ms_list))
             ev = {
                 "viewer_key": f"test_ms_{self._test_seq}",
                 "session_id": self.active_session_id(),
-                "display_name": "小星河",
+                "display_name": f"測試觀眾 #{self._test_seq}",
                 "platform": "YouTube",
                 "avatar_url": "",
                 "is_member": True,
                 "rank_in_session": max(1, len(self._recent_events) + 1),
                 "total_checkins": cnt,
-                "streak": min(cnt, 7),
-                "max_streak": min(cnt, 10),
+                "streak": min(cnt, max(1, cnt // 2)),
+                "max_streak": min(cnt, max(1, cnt)),
                 "title_badge": tl,
                 "milestone_unlocked": True,
                 "milestone_threshold": cnt,
+                "milestone_tier": tier,
+                "milestone_level": idx + 1,
+                "milestone_total": len(ms_list),
+                "prev_threshold": cnt,
+                "next_threshold": int(nxt.get("count", 0)) if nxt else 0,
+                "next_title": str(nxt.get("title") or "") if nxt else "",
                 "checked_in_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 "is_test": True,
             }
         else:
+            tot = 3 + (self._test_seq % 6)
+            cur_idx = 0
+            cur_tl = ""
+            prev_th = 0
+            nxt_th, nxt_tl = 0, ""
+            for i_m, m in enumerate(ms_list, 1):
+                c_m = int(m.get("count", 0) or 0)
+                if tot >= c_m:
+                    cur_idx = i_m
+                    cur_tl = str(m.get("title") or "")
+                    prev_th = c_m
+                elif nxt_th == 0:
+                    nxt_th = c_m
+                    nxt_tl = str(m.get("title") or "")
             ev = {
                 "viewer_key": f"test_std_{self._test_seq}",
                 "session_id": self.active_session_id(),
@@ -360,12 +559,18 @@ class CheckinEngine(QObject):
                 "avatar_url": "",
                 "is_member": (self._test_seq % 2 == 0),
                 "rank_in_session": max(1, len(self._recent_events) + 1),
-                "total_checkins": 3 + (self._test_seq % 5),
+                "total_checkins": tot,
                 "streak": 2 + (self._test_seq % 3),
                 "max_streak": 5,
-                "title_badge": str((ms_list[0].get("title") if ms_list else "初訪旅人") or "初訪旅人"),
+                "title_badge": cur_tl or str(ms_list[0].get("title") or "初訪旅人"),
                 "milestone_unlocked": False,
                 "milestone_threshold": 0,
+                "milestone_tier": compute_milestone_tier(cur_idx, len(ms_list)) if cur_idx > 0 else 1,
+                "milestone_level": cur_idx,
+                "milestone_total": len(ms_list),
+                "prev_threshold": prev_th,
+                "next_threshold": nxt_th,
+                "next_title": nxt_tl,
                 "checked_in_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 "is_test": True,
             }
@@ -436,7 +641,8 @@ class OBSCheckinOverlayWindow(QWidget):
             cfg = self._cfg()
             if cfg.get("milestone_sound", True):
                 vol = max(0, min(100, int(cfg.get("milestone_sound_volume", 68) or 68))) / 100.0
-                _CHECKIN_MILESTONE_SFX.play_milestone(vol)
+                tier = int(ev.get("milestone_tier", 2) or 2)
+                _CHECKIN_MILESTONE_SFX.play_milestone(vol, tier=tier)
 
     def _on_session_changed(self, _sid: str, _title: str) -> None:
         self._board_items = list(self.engine.recent_session_events())
@@ -497,8 +703,9 @@ class OBSCheckinOverlayWindow(QWidget):
         is_ms = bool(self._active_event.get("milestone_unlocked"))
         hold_sec = max(2.0, min(15.0, float(cfg.get("display_sec", 4.5) or 4.5)))
         if is_ms:
-            in_sec, out_sec = 0.48, 0.45
-            hold_sec += 2.2
+            tier = max(1, min(5, int(self._active_event.get("milestone_tier", 2) or 2)))
+            in_sec, out_sec = 0.42, 0.42
+            hold_sec += float(MILESTONE_TIER_SPECS[tier]["hold_bonus"])
         else:
             in_sec, out_sec = 0.35, 0.38
         total_sec = in_sec + hold_sec + out_sec
@@ -671,15 +878,41 @@ class OBSCheckinOverlayWindow(QWidget):
         f_sub = self._make_font(font_fam, max(10, base_pt - 3), bold=False)
         p.setFont(f_sub)
         p.setPen(muted)
-        p.drawText(QRectF(tx, top_y + 32.0, tw, 22.0), Qt.AlignLeft | Qt.AlignVCenter, stats_txt)
+        p.drawText(QRectF(tx, top_y + 29.0, tw, 20.0), Qt.AlignLeft | Qt.AlignVCenter, stats_txt)
+
+        # 底部下一階里程碑漸進進度條（3px 極簡細條）
+        next_th = int(ev.get("next_threshold", 0) or 0)
+        prev_th = int(ev.get("prev_threshold", 0) or 0)
+        next_tl = str(ev.get("next_title") or "").strip()
+        bar_y = card_rect.bottom() - 16.0
+        if next_th > 0 and next_tl:
+            span = max(1, next_th - prev_th)
+            ratio = max(0.06, min(1.0, (tot_n - prev_th) / float(span)))
+            f_tiny = self._make_font(font_fam, max(8, base_pt - 6), bold=False)
+            p.setFont(f_tiny)
+            p.setPen(muted)
+            prog_lbl = f"下一稱號 {next_tl} ({tot_n}/{next_th})"
+            lbl_w = min(tw * 0.56, QFontMetrics(f_tiny).horizontalAdvance(prog_lbl) + 6.0)
+            p.drawText(QRectF(tx, bar_y - 6.0, lbl_w, 14.0), Qt.AlignLeft | Qt.AlignVCenter, prog_lbl)
+            tr_x = tx + lbl_w + 6.0
+            tr_w = max(40.0, card_rect.right() - 16.0 - tr_x)
+            p.setPen(Qt.NoPen)
+            tr_bg = QColor(bd_col)
+            tr_bg.setAlpha(70)
+            p.setBrush(tr_bg)
+            p.drawRoundedRect(QRectF(tr_x, bar_y, tr_w, 3.0), 1.5, 1.5)
+            p.setBrush(acc)
+            p.drawRoundedRect(QRectF(tr_x, bar_y, tr_w * ratio, 3.0), 1.5, 1.5)
         p.restore()
 
     def _paint_milestone_toast(self, p: QPainter, cfg: dict, ev: dict, now: float, elapsed: float) -> None:
-        """極簡靜奢里程碑通知卡：霧黑緞面底、單層香檳金細框、左側俐落金條、無浮誇粒子與花紋。"""
+        """5 階漸進式靜奢里程碑紀念卡（依階級由素雅銀灰 → 青瓷 → 暮藍 → 香檳金 → 曜石玫瑰金遞增）。"""
         w, h = float(self.width()), float(self.height())
-        in_dur = 0.40
-        hold_dur = max(2.0, min(15.0, float(cfg.get("display_sec", 4.5) or 4.5))) + 1.8
-        out_dur = 0.40
+        tier = max(1, min(5, int(ev.get("milestone_tier", 2) or 2)))
+        spec = MILESTONE_TIER_SPECS[tier]
+        in_dur = 0.42
+        hold_dur = max(2.0, min(15.0, float(cfg.get("display_sec", 4.5) or 4.5))) + float(spec["hold_bonus"])
+        out_dur = 0.42
 
         if elapsed < in_dur:
             t = elapsed / in_dur
@@ -694,171 +927,12 @@ class OBSCheckinOverlayWindow(QWidget):
             alpha = max(0.0, 1.0 - t * t)
             offset_y = -t * 10.0
 
-        ms_base = QColor(str(cfg.get("milestone_color") or "#cfa968"))
-        if not ms_base.isValid():
-            ms_base = QColor("#cfa968")
-        champagne = QColor(
-            min(255, int(ms_base.red() * 0.65 + 235 * 0.35)),
-            min(255, int(ms_base.green() * 0.65 + 212 * 0.35)),
-            min(255, int(ms_base.blue() * 0.60 + 158 * 0.40)),
-        )
-
         p.save()
         p.setOpacity(max(0.0, min(1.0, alpha)))
         p.translate(0.0, offset_y)
-
-        card_rect = QRectF(14.0, 14.0, w - 28.0, h - 28.0)
-        cr = max(0.0, min(14.0, float(cfg.get("corner_radius", 4) or 4)))
-
-        # 1. 柔和投影
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(0, 0, 0, 105))
-        if cr > 0.1:
-            p.drawRoundedRect(card_rect.translated(0, 4), cr, cr)
-        else:
-            p.drawRect(card_rect.translated(0, 4))
-
-        # 2. 霧面深炭黑卡片底面
-        card_path = QPainterPath()
-        if cr > 0.1:
-            card_path.addRoundedRect(card_rect, cr, cr)
-        else:
-            card_path.addRect(card_rect)
-        bg_g = QLinearGradient(card_rect.topLeft(), card_rect.bottomRight())
-        bg_g.setColorAt(0.0, QColor(20, 21, 25, 244))
-        bg_g.setColorAt(1.0, QColor(26, 24, 22, 246))
-        p.fillPath(card_path, bg_g)
-
-        # 卡內極細微斜向絲光掃過（低調不刺眼）＋ 左側 3px 香檳金飾條
-        p.save()
-        p.setClipPath(card_path)
-        sheen_cycle = (elapsed % 3.2) / 3.2
-        if sheen_cycle < 0.36:
-            sp = sheen_cycle / 0.36
-            sx = card_rect.x() - 70.0 + (card_rect.width() + 140.0) * sp
-            sheen = QLinearGradient(sx - 45, card_rect.top(), sx + 45, card_rect.bottom())
-            sheen.setColorAt(0.0, QColor(255, 255, 255, 0))
-            sheen.setColorAt(0.5, QColor(champagne.red(), champagne.green(), champagne.blue(), 24))
-            sheen.setColorAt(1.0, QColor(255, 255, 255, 0))
-            p.fillRect(card_rect, sheen)
-
-        accent_bar = QLinearGradient(card_rect.topLeft(), card_rect.bottomLeft())
-        accent_bar.setColorAt(0.0, champagne)
-        accent_bar.setColorAt(1.0, ms_base)
-        p.setPen(Qt.NoPen)
-        p.setBrush(accent_bar)
-        p.drawRect(QRectF(card_rect.x(), card_rect.y(), 3.2, card_rect.height()))
-        p.restore()
-
-        # 3. 單層極細香檳金邊框（1.0px，俐落高級）
-        p.setPen(QPen(QColor(champagne.red(), champagne.green(), champagne.blue(), 170), 1.0))
-        p.setBrush(Qt.NoBrush)
-        p.drawPath(card_path)
-
-        # 進場時頂部細金線輕輕劃過一次（前 0.75s）
-        if elapsed < 0.75:
-            gt = elapsed / 0.75
-            gx = card_rect.x() + card_rect.width() * gt
-            gl = QLinearGradient(gx - 70, card_rect.y(), gx + 10, card_rect.y())
-            gl.setColorAt(0.0, QColor(champagne.red(), champagne.green(), champagne.blue(), 0))
-            gl.setColorAt(0.85, QColor(255, 248, 224, int(210 * (1.0 - gt * 0.4))))
-            gl.setColorAt(1.0, QColor(champagne.red(), champagne.green(), champagne.blue(), 0))
-            p.setPen(QPen(gl, 1.6))
-            p.drawLine(QPointF(max(card_rect.x(), gx - 70), card_rect.y()), QPointF(min(card_rect.right(), gx + 10), card_rect.y()))
-
-        font_fam = str(cfg.get("font_family") or "源樣明體月 SB")
-        base_pt = max(12, min(20, int(cfg.get("font_size", 15) or 15)))
-        tot_n = int(ev.get("milestone_threshold") or ev.get("total_checkins", 1) or 1)
-        rank_n = int(ev.get("rank_in_session", 1) or 1)
-        st_n = int(ev.get("streak", 1) or 1)
-        name_txt = str(ev.get("display_name") or "觀眾")
-        badge_txt = str(ev.get("title_badge") or "榮耀稱號").strip()
-
-        # 4. 左側簡潔圓形頭像（單層細金環＋極柔和光暈，無皇冠與雜訊）
-        av_size = 56.0
-        av_cx = card_rect.x() + 50.0
-        av_cy = card_rect.center().y()
-        av_rect = QRectF(av_cx - av_size * 0.5, av_cy - av_size * 0.5, av_size, av_size)
-
-        av_glow = QRadialGradient(QPointF(av_cx, av_cy), av_size * 0.72)
-        av_glow.setColorAt(0.0, QColor(champagne.red(), champagne.green(), champagne.blue(), 48))
-        av_glow.setColorAt(1.0, QColor(0, 0, 0, 0))
-        p.setPen(Qt.NoPen)
-        p.setBrush(av_glow)
-        p.drawEllipse(QPointF(av_cx, av_cy), av_size * 0.72, av_size * 0.72)
-
+        card_rect = QRectF(14.0, 12.0, w - 28.0, h - 24.0)
         av_pix = _CHECKIN_AVATAR_CACHE.get(str(ev.get("avatar_url") or ""))
-        p.save()
-        clip_av = QPainterPath()
-        clip_av.addEllipse(av_rect)
-        p.setClipPath(clip_av)
-        if av_pix is not None and not av_pix.isNull():
-            p.drawPixmap(av_rect.toRect(), av_pix)
-        else:
-            av_bg = QLinearGradient(av_rect.topLeft(), av_rect.bottomRight())
-            av_bg.setColorAt(0.0, QColor(42, 38, 32))
-            av_bg.setColorAt(1.0, QColor(24, 22, 20))
-            p.setBrush(av_bg)
-            p.setPen(Qt.NoPen)
-            p.drawEllipse(av_rect)
-            initial = (name_txt.strip()[:1] or "★").upper()
-            p.setPen(champagne)
-            p.setFont(self._make_font(font_fam, max(16, base_pt + 4), bold=True))
-            p.drawText(av_rect, Qt.AlignCenter, initial)
-        p.restore()
-        p.setPen(QPen(champagne, 1.2))
-        p.setBrush(Qt.NoBrush)
-        p.drawEllipse(av_rect)
-
-        # 5. 右側編輯室留白排版
-        tx = av_cx + av_size * 0.5 + 18.0
-        tw = max(160.0, card_rect.right() - tx - 20.0)
-
-        # 第一列：極簡微標籤
-        top_y = card_rect.y() + 20.0
-        f_tag = self._make_font(font_fam, max(9, base_pt - 5), bold=True)
-        p.setFont(f_tag)
-        p.setPen(champagne)
-        p.drawText(QRectF(tx, top_y, tw, 18.0), Qt.AlignLeft | Qt.AlignVCenter, f"MILESTONE  ·  達成 {tot_n} 場里程碑")
-
-        # 第二列：觀眾名稱 ＋ 低調香檳金細框稱號膠囊
-        name_y = top_y + 24.0
-        f_name = self._make_font(font_fam, max(16, base_pt + 2), bold=True)
-        fm_name = QFontMetrics(f_name)
-        f_badge = self._make_font(font_fam, max(10, base_pt - 4), bold=True)
-        fm_badge = QFontMetrics(f_badge)
-
-        badge_lbl = f"✦ {badge_txt}"
-        badge_w = min(tw * 0.48, fm_badge.horizontalAdvance(badge_lbl) + 20.0)
-        avail_name_w = max(80.0, tw - badge_w - 10.0)
-        elided_name = fm_name.elidedText(name_txt, Qt.ElideRight, int(avail_name_w))
-
-        p.setFont(f_name)
-        p.setPen(QColor("#f5f3ee"))
-        p.drawText(QRectF(tx, name_y, avail_name_w, 30.0), Qt.AlignLeft | Qt.AlignVCenter, elided_name)
-
-        bx = tx + min(avail_name_w, fm_name.horizontalAdvance(elided_name)) + 10.0
-        bx = min(bx, card_rect.right() - badge_w - 20.0)
-        b_rect = QRectF(bx, name_y + 3.0, badge_w, 24.0)
-        p.setBrush(QColor(champagne.red(), champagne.green(), champagne.blue(), 32))
-        p.setPen(QPen(QColor(champagne.red(), champagne.green(), champagne.blue(), 190), 1.0))
-        p.drawRoundedRect(b_rect, 3.0, 3.0)
-        p.setFont(f_badge)
-        p.setPen(champagne)
-        p.drawText(b_rect, Qt.AlignCenter, fm_badge.elidedText(badge_lbl, Qt.ElideRight, int(badge_w - 10)))
-
-        # 第三列：極細水平分隔線
-        div_y = name_y + 40.0
-        p.setPen(QPen(QColor(champagne.red(), champagne.green(), champagne.blue(), 46), 0.8))
-        p.drawLine(QPointF(tx, div_y), QPointF(card_rect.right() - 20.0, div_y))
-
-        # 第四列：乾淨數據列
-        stats_txt = f"本場第 {rank_n} 位簽到  ·  累積 {tot_n} 場  ·  連續 {st_n} 場"
-        f_sub = self._make_font(font_fam, max(10, base_pt - 4), bold=False)
-        p.setFont(f_sub)
-        p.setPen(QColor("#a39e95"))
-        p.drawText(QRectF(tx, div_y + 8.0, tw, 20.0), Qt.AlignLeft | Qt.AlignVCenter, stats_txt)
-
+        _draw_progressive_milestone_card(p, card_rect, cfg, ev, elapsed=elapsed, av_pix=av_pix)
         p.restore()
 
     def _paint_board_mode(self, p: QPainter, cfg: dict) -> None:
@@ -1018,20 +1092,264 @@ class OBSCheckinOverlayWindow(QWidget):
         super().closeEvent(event)
 
 
+def _draw_progressive_milestone_card(
+    p: QPainter,
+    card_rect: QRectF,
+    cfg: dict,
+    ev: dict,
+    elapsed: float = 0.6,
+    av_pix: Optional[QPixmap] = None,
+) -> None:
+    """
+    共用 5 階漸進式里程碑紀念卡繪製器（OBS 浮窗與設定頁預覽 100% 一致）：
+    Tier 1 素雅霧銀 → Tier 2 青瓷翠綠 → Tier 3 暮藍雙線 → Tier 4 香檳流金角飾 → Tier 5 曜石玫瑰金典藏。
+    """
+    tier = max(1, min(5, int(ev.get("milestone_tier", 2) or 2)))
+    base_col, hi_col, spec = resolve_tier_colors(tier, str(cfg.get("milestone_color") or ""))
+
+    cr = max(0.0, min(14.0, float(cfg.get("corner_radius", 4) or 4)))
+    card_path = QPainterPath()
+    if cr > 0.1:
+        card_path.addRoundedRect(card_rect, cr, cr)
+    else:
+        card_path.addRect(card_rect)
+
+    # 1. 柔和投影
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(0, 0, 0, 92 + tier * 6))
+    if cr > 0.1:
+        p.drawRoundedRect(card_rect.translated(0, 4), cr, cr)
+    else:
+        p.drawRect(card_rect.translated(0, 4))
+
+    # 2. 階級緞面底色
+    bg_g = QLinearGradient(card_rect.topLeft(), card_rect.bottomRight())
+    bg_g.setColorAt(0.0, QColor(*spec["bg_a"]))
+    bg_g.setColorAt(1.0, QColor(*spec["bg_b"]))
+    p.fillPath(card_path, bg_g)
+
+    # 3. 卡內掃光＋左側階級漸層飾條（隨階級增寬與亮度微幅遞升）
+    p.save()
+    p.setClipPath(card_path)
+    sheen_cycle = (elapsed % 3.2) / 3.2
+    if sheen_cycle < 0.36:
+        sp = sheen_cycle / 0.36
+        sx = card_rect.x() - 70.0 + (card_rect.width() + 140.0) * sp
+        sheen = QLinearGradient(sx - 45, card_rect.top(), sx + 45, card_rect.bottom())
+        sheen.setColorAt(0.0, QColor(255, 255, 255, 0))
+        sheen.setColorAt(0.5, QColor(hi_col.red(), hi_col.green(), hi_col.blue(), int(spec["sheen_alpha"])))
+        sheen.setColorAt(1.0, QColor(255, 255, 255, 0))
+        p.fillRect(card_rect, sheen)
+
+    accent_bar = QLinearGradient(card_rect.topLeft(), card_rect.bottomLeft())
+    accent_bar.setColorAt(0.0, hi_col)
+    accent_bar.setColorAt(1.0, base_col)
+    p.setPen(Qt.NoPen)
+    p.setBrush(accent_bar)
+    p.drawRect(QRectF(card_rect.x(), card_rect.y(), float(spec["bar_w"]), card_rect.height()))
+    p.restore()
+
+    # 4. 漸進邊框（Tier 1-2 單層極細框；Tier 3-5 加上內層極細裝飾框；Tier 4-5 加上四隅典藏角標）
+    p.setPen(QPen(QColor(hi_col.red(), hi_col.green(), hi_col.blue(), 135 + tier * 14), 1.0))
+    p.setBrush(Qt.NoBrush)
+    p.drawPath(card_path)
+
+    if spec["double_border"]:
+        inner_r = card_rect.adjusted(4.0, 4.0, -4.0, -4.0)
+        p.setPen(QPen(QColor(hi_col.red(), hi_col.green(), hi_col.blue(), 55 + tier * 8), 0.75))
+        if cr > 2.0:
+            p.drawRoundedRect(inner_r, max(1.0, cr - 2.0), max(1.0, cr - 2.0))
+        else:
+            p.drawRect(inner_r)
+
+    if spec["corner_ticks"]:
+        tk = 10.0 if tier == 4 else 13.0
+        p.setPen(QPen(hi_col, 1.35))
+        x0, y0, x1, y1 = card_rect.left() + 6.0, card_rect.top() + 6.0, card_rect.right() - 6.0, card_rect.bottom() - 6.0
+        for cx_c, cy_c, dx, dy in (
+            (x0, y0, tk, tk),
+            (x1, y0, -tk, tk),
+            (x0, y1, tk, -tk),
+            (x1, y1, -tk, -tk),
+        ):
+            p.drawLine(QPointF(cx_c, cy_c), QPointF(cx_c + dx, cy_c))
+            p.drawLine(QPointF(cx_c, cy_c), QPointF(cx_c, cy_c + dy))
+
+    # 進場時頂部微光軌（Tier 2 以上出現，越高級越明亮）
+    if tier >= 2 and 0.0 < elapsed < 0.75:
+        gt = elapsed / 0.75
+        gx = card_rect.x() + card_rect.width() * gt
+        gl = QLinearGradient(gx - 70, card_rect.y(), gx + 10, card_rect.y())
+        gl.setColorAt(0.0, QColor(hi_col.red(), hi_col.green(), hi_col.blue(), 0))
+        gl.setColorAt(0.85, QColor(255, 250, 234, int((130 + tier * 20) * (1.0 - gt * 0.4))))
+        gl.setColorAt(1.0, QColor(hi_col.red(), hi_col.green(), hi_col.blue(), 0))
+        p.setPen(QPen(gl, 1.4 + (tier - 2) * 0.25))
+        p.drawLine(
+            QPointF(max(card_rect.x(), gx - 70), card_rect.y()),
+            QPointF(min(card_rect.right(), gx + 10), card_rect.y()),
+        )
+
+    font_fam = str(cfg.get("font_family") or "源樣明體月 SB")
+    base_pt = max(12, min(20, int(cfg.get("font_size", 15) or 15)))
+    tot_n = int(ev.get("milestone_threshold") or ev.get("total_checkins", 1) or 1)
+    rank_n = int(ev.get("rank_in_session", 1) or 1)
+    st_n = int(ev.get("streak", 1) or 1)
+    name_txt = str(ev.get("display_name") or "觀眾")
+    badge_txt = str(ev.get("title_badge") or "榮耀稱號").strip()
+    lv_idx = int(ev.get("milestone_level", tier) or tier)
+    lv_tot = max(lv_idx, int(ev.get("milestone_total", 5) or 5))
+    next_th = int(ev.get("next_threshold", 0) or 0)
+    next_tl = str(ev.get("next_title") or "").strip()
+
+    def _mkf(pt: int, bold: bool = False) -> QFont:
+        f = QFont(font_fam, max(8, int(pt)))
+        f.setBold(bold)
+        return f
+
+    # 5. 左側圓形頭像（光暈強度隨階級漸進）
+    av_size = 54.0
+    av_cx = card_rect.x() + 48.0
+    av_cy = card_rect.center().y() - 2.0
+    av_rect = QRectF(av_cx - av_size * 0.5, av_cy - av_size * 0.5, av_size, av_size)
+
+    av_glow = QRadialGradient(QPointF(av_cx, av_cy), av_size * (0.68 + tier * 0.04))
+    av_glow.setColorAt(0.0, QColor(hi_col.red(), hi_col.green(), hi_col.blue(), int(spec["halo_alpha"])))
+    av_glow.setColorAt(1.0, QColor(0, 0, 0, 0))
+    p.setPen(Qt.NoPen)
+    p.setBrush(av_glow)
+    p.drawEllipse(QPointF(av_cx, av_cy), av_size * 0.78, av_size * 0.78)
+
+    p.save()
+    clip_av = QPainterPath()
+    clip_av.addEllipse(av_rect)
+    p.setClipPath(clip_av)
+    if av_pix is not None and not av_pix.isNull():
+        p.drawPixmap(av_rect.toRect(), av_pix)
+    else:
+        av_bg = QLinearGradient(av_rect.topLeft(), av_rect.bottomRight())
+        av_bg.setColorAt(0.0, QColor(42, 39, 36))
+        av_bg.setColorAt(1.0, QColor(22, 21, 22))
+        p.setBrush(av_bg)
+        p.setPen(Qt.NoPen)
+        p.drawEllipse(av_rect)
+        initial = (name_txt.strip()[:1] or "★").upper()
+        p.setPen(hi_col)
+        p.setFont(_mkf(max(15, base_pt + 3), bold=True))
+        p.drawText(av_rect, Qt.AlignCenter, initial)
+    p.restore()
+    p.setPen(QPen(hi_col, 1.15 + (tier - 1) * 0.15))
+    p.setBrush(Qt.NoBrush)
+    p.drawEllipse(av_rect)
+
+    # Tier 5 額外外圈極細星環
+    if tier >= 5:
+        p.setPen(QPen(QColor(hi_col.red(), hi_col.green(), hi_col.blue(), 95), 0.75))
+        p.drawEllipse(av_rect.adjusted(-3.5, -3.5, 3.5, 3.5))
+
+    # 6. 右側編輯室排版
+    tx = av_cx + av_size * 0.5 + 16.0
+    tw = max(160.0, card_rect.right() - tx - 18.0)
+
+    # 第一列：階級羅馬編號 ＋ 達成場次
+    top_y = card_rect.y() + 14.0
+    p.setFont(_mkf(max(8, base_pt - 5), bold=True))
+    p.setPen(hi_col)
+    tier_hdr = f"{spec['roman']} · {spec['name']}  ·  達成 {tot_n} 場里程碑"
+    p.drawText(QRectF(tx, top_y, tw, 17.0), Qt.AlignLeft | Qt.AlignVCenter, tier_hdr)
+
+    # 右上角 LV 階級點點（直觀顯示漸進等級進度）
+    dot_r = 2.6
+    dot_gap = 8.0
+    dots_n = min(7, max(1, lv_tot))
+    dots_w = (dots_n - 1) * dot_gap
+    dot_x0 = card_rect.right() - 18.0 - dots_w
+    dot_y = top_y + 8.5
+    p.setPen(Qt.NoPen)
+    for di in range(dots_n):
+        filled = di < lv_idx
+        p.setBrush(hi_col if filled else QColor(hi_col.red(), hi_col.green(), hi_col.blue(), 48))
+        p.drawEllipse(QPointF(dot_x0 + di * dot_gap, dot_y), dot_r if filled else 2.0, dot_r if filled else 2.0)
+
+    # 第二列：觀眾名稱 ＋ 階級稱號膠囊
+    name_y = top_y + 21.0
+    f_name = _mkf(max(15, base_pt + 1), bold=True)
+    fm_name = QFontMetrics(f_name)
+    f_badge = _mkf(max(9, base_pt - 4), bold=True)
+    fm_badge = QFontMetrics(f_badge)
+
+    star_mark = "◆" if tier >= 3 else "·"
+    badge_lbl = f"{star_mark} {badge_txt}"
+    badge_w = min(tw * 0.48, fm_badge.horizontalAdvance(badge_lbl) + 18.0)
+    avail_name_w = max(80.0, tw - badge_w - 10.0)
+    elided_name = fm_name.elidedText(name_txt, Qt.ElideRight, int(avail_name_w))
+
+    p.setFont(f_name)
+    p.setPen(QColor("#f5f3ee"))
+    p.drawText(QRectF(tx, name_y, avail_name_w, 28.0), Qt.AlignLeft | Qt.AlignVCenter, elided_name)
+
+    bx = min(tx + min(avail_name_w, fm_name.horizontalAdvance(elided_name)) + 10.0, card_rect.right() - badge_w - 18.0)
+    b_rect = QRectF(bx, name_y + 3.0, badge_w, 22.0)
+    p.setBrush(QColor(hi_col.red(), hi_col.green(), hi_col.blue(), 26 + tier * 5))
+    p.setPen(QPen(QColor(hi_col.red(), hi_col.green(), hi_col.blue(), 155 + tier * 15), 1.0))
+    p.drawRoundedRect(b_rect, 3.0, 3.0)
+    p.setFont(f_badge)
+    p.setPen(hi_col)
+    p.drawText(b_rect, Qt.AlignCenter, fm_badge.elidedText(badge_lbl, Qt.ElideRight, int(badge_w - 8)))
+
+    # 第三列：極細水平分隔線
+    div_y = name_y + 34.0
+    p.setPen(QPen(QColor(hi_col.red(), hi_col.green(), hi_col.blue(), 46), 0.8))
+    p.drawLine(QPointF(tx, div_y), QPointF(card_rect.right() - 18.0, div_y))
+
+    # 第四列：數據與下一目標提示
+    stats_txt = f"本場第 {rank_n} 位  ·  累積 {tot_n} 場  ·  連簽 {st_n} 場"
+    p.setFont(_mkf(max(9, base_pt - 5), bold=False))
+    p.setPen(QColor("#a8a39a"))
+    p.drawText(QRectF(tx, div_y + 5.0, tw, 18.0), Qt.AlignLeft | Qt.AlignVCenter, stats_txt)
+
+    # 第五列：底部漸進階級條（LV.X / Y → 下一目標）
+    prog_y = card_rect.bottom() - 16.0
+    ratio = max(0.12, min(1.0, lv_idx / float(max(1, lv_tot))))
+    if next_th > 0 and next_tl:
+        nxt_txt = f"LV.{lv_idx}/{lv_tot}  ·  下一目標：{next_tl} ({next_th} 場)"
+    else:
+        nxt_txt = f"LV.{lv_idx}/{lv_tot}  ·  ◆ 已達最高榮耀殿堂"
+    f_prog = _mkf(max(8, base_pt - 6), bold=False)
+    p.setFont(f_prog)
+    p.setPen(QColor(hi_col.red(), hi_col.green(), hi_col.blue(), 210))
+    p_lbl_w = min(tw * 0.62, QFontMetrics(f_prog).horizontalAdvance(nxt_txt) + 6.0)
+    p.drawText(QRectF(tx, prog_y - 6.0, p_lbl_w, 14.0), Qt.AlignLeft | Qt.AlignVCenter, nxt_txt)
+
+    tr_x = tx + p_lbl_w + 8.0
+    tr_w = max(36.0, card_rect.right() - 18.0 - tr_x)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(hi_col.red(), hi_col.green(), hi_col.blue(), 42))
+    p.drawRoundedRect(QRectF(tr_x, prog_y, tr_w, 3.2), 1.6, 1.6)
+    p.setBrush(hi_col)
+    p.drawRoundedRect(QRectF(tr_x, prog_y, tr_w * ratio, 3.2), 1.6, 1.6)
+
+
 class CheckinStylePreviewWidget(QWidget):
-    """簽到設定頁即時預覽畫布：免開 OBS 浮窗即可切換預覽一般簽到卡、里程碑卡與常駐簽到板。"""
+    """簽到設定頁即時預覽畫布：免開 OBS 浮窗即可切換預覽一般簽到卡、5 階漸進里程碑卡與常駐簽到板。"""
 
     def __init__(self, get_cfg_fn, parent=None):
         super().__init__(parent)
         self._get_cfg = get_cfg_fn
         self._preview_kind = "toast"  # "toast" | "milestone" | "board"
+        self._preview_tier = 4        # 1..5 漸進階級預覽
         self.setProperty("_ytsc_skip_theme", True)
-        self.setMinimumHeight(176)
-        self.setFixedHeight(186)
+        self.setMinimumHeight(180)
+        self.setFixedHeight(190)
 
     def set_preview_kind(self, kind: str) -> None:
         if kind in ("toast", "milestone", "board") and kind != self._preview_kind:
             self._preview_kind = kind
+            self.update()
+
+    def set_preview_tier(self, tier: int) -> None:
+        t = max(1, min(5, int(tier or 1)))
+        if t != self._preview_tier:
+            self._preview_tier = t
             self.update()
 
     @staticmethod
@@ -1072,77 +1390,30 @@ class CheckinStylePreviewWidget(QWidget):
         acc = QColor(ac_col)
 
         if self._preview_kind == "milestone":
-            ms_base = QColor(ms_col) if QColor(ms_col).isValid() else QColor("#cfa968")
-            champagne = QColor(
-                min(255, int(ms_base.red() * 0.65 + 235 * 0.35)),
-                min(255, int(ms_base.green() * 0.65 + 212 * 0.35)),
-                min(255, int(ms_base.blue() * 0.60 + 158 * 0.40)),
-            )
-            cw = min(w - 36.0, max(340.0, float(cfg.get("width", 440) or 440)))
-            ch = 128.0
+            ms_list = sorted(
+                [m for m in (cfg.get("milestones") or DEFAULT_CHECKIN_MILESTONES) if isinstance(m, dict)],
+                key=lambda x: int(x.get("count", 0) or 0),
+            ) or list(DEFAULT_CHECKIN_MILESTONES)
+            t_idx = min(len(ms_list) - 1, max(0, int(round((self._preview_tier - 1) * (len(ms_list) - 1) / 4.0))))
+            pick = ms_list[t_idx]
+            nxt = ms_list[t_idx + 1] if t_idx + 1 < len(ms_list) else None
+            ev = {
+                "display_name": "測試觀眾 A",
+                "title_badge": str(pick.get("title") or "忠實聽眾"),
+                "milestone_threshold": int(pick.get("count", 10) or 10),
+                "total_checkins": int(pick.get("count", 10) or 10),
+                "rank_in_session": 1,
+                "streak": min(int(pick.get("count", 10) or 10), 8),
+                "milestone_tier": self._preview_tier,
+                "milestone_level": t_idx + 1,
+                "milestone_total": len(ms_list),
+                "next_threshold": int(nxt.get("count", 0)) if nxt else 0,
+                "next_title": str(nxt.get("title") or "") if nxt else "",
+            }
+            cw = min(w - 32.0, max(380.0, float(cfg.get("width", 440) or 440)))
+            ch = 142.0
             card_rect = QRectF((w - cw) * 0.5, (h - ch) * 0.5, cw, ch)
-            rcr = max(0.0, min(14.0, cr))
-            cpath = QPainterPath()
-            if rcr > 0.1:
-                cpath.addRoundedRect(card_rect, rcr, rcr)
-            else:
-                cpath.addRect(card_rect)
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(0, 0, 0, 95))
-            if rcr > 0.1:
-                p.drawRoundedRect(card_rect.translated(0, 4), rcr, rcr)
-            else:
-                p.drawRect(card_rect.translated(0, 4))
-            bg_g = QLinearGradient(card_rect.topLeft(), card_rect.bottomRight())
-            bg_g.setColorAt(0.0, QColor(20, 21, 25, 246))
-            bg_g.setColorAt(1.0, QColor(26, 24, 22, 248))
-            p.fillPath(cpath, bg_g)
-            p.save()
-            p.setClipPath(cpath)
-            p.setPen(Qt.NoPen)
-            p.setBrush(champagne)
-            p.drawRect(QRectF(card_rect.x(), card_rect.y(), 3.2, card_rect.height()))
-            p.restore()
-            p.setPen(QPen(QColor(champagne.red(), champagne.green(), champagne.blue(), 175), 1.0))
-            p.setBrush(Qt.NoBrush)
-            p.drawPath(cpath)
-
-            av_sz = 50.0
-            av_r = QRectF(card_rect.x() + 20.0, card_rect.center().y() - av_sz * 0.5, av_sz, av_sz)
-            p.setBrush(QColor(34, 31, 27))
-            p.setPen(QPen(champagne, 1.2))
-            p.drawEllipse(av_r)
-            p.setPen(champagne)
-            p.setFont(self._mk_font(font_fam, max(14, base_pt + 2), bold=True))
-            p.drawText(av_r, Qt.AlignCenter, "星")
-
-            tx = av_r.right() + 16.0
-            tw = max(140.0, card_rect.right() - tx - 16.0)
-            p.setFont(self._mk_font(font_fam, max(9, base_pt - 5), bold=True))
-            p.setPen(champagne)
-            p.drawText(QRectF(tx, card_rect.y() + 18.0, tw, 18.0), Qt.AlignLeft | Qt.AlignVCenter, "MILESTONE  ·  達成 10 場里程碑")
-
-            p.setFont(self._mk_font(font_fam, max(14, base_pt + 1), bold=True))
-            p.setPen(QColor("#f5f3ee"))
-            p.drawText(QRectF(tx, card_rect.y() + 40.0, tw * 0.52, 28.0), Qt.AlignLeft | Qt.AlignVCenter, "小星觀眾")
-
-            f_b = self._mk_font(font_fam, max(9, base_pt - 4), bold=True)
-            b_lbl = "✦ 資深常客"
-            bw_pill = min(tw * 0.45, QFontMetrics(f_b).horizontalAdvance(b_lbl) + 18.0)
-            b_rect = QRectF(card_rect.right() - bw_pill - 18.0, card_rect.y() + 43.0, bw_pill, 22.0)
-            p.setBrush(QColor(champagne.red(), champagne.green(), champagne.blue(), 34))
-            p.setPen(QPen(QColor(champagne.red(), champagne.green(), champagne.blue(), 190), 1.0))
-            p.drawRoundedRect(b_rect, 3.0, 3.0)
-            p.setFont(f_b)
-            p.setPen(champagne)
-            p.drawText(b_rect, Qt.AlignCenter, b_lbl)
-
-            div_y = card_rect.y() + 78.0
-            p.setPen(QPen(QColor(champagne.red(), champagne.green(), champagne.blue(), 46), 0.8))
-            p.drawLine(QPointF(tx, div_y), QPointF(card_rect.right() - 18.0, div_y))
-            p.setFont(self._mk_font(font_fam, max(9, base_pt - 4)))
-            p.setPen(QColor("#a39e95"))
-            p.drawText(QRectF(tx, div_y + 8.0, tw, 20.0), Qt.AlignLeft | Qt.AlignVCenter, "本場第 1 位簽到  ·  累積 10 場  ·  連續 5 場")
+            _draw_progressive_milestone_card(p, card_rect, cfg, ev, elapsed=0.45, av_pix=None)
             p.end()
             return
 
@@ -1166,7 +1437,7 @@ class CheckinStylePreviewWidget(QWidget):
             p.setFont(self._mk_font(font_fam, max(10, base_pt - 2), bold=True))
             p.setPen(ink)
             p.drawText(QRectF(card_rect.x() + 16, card_rect.y() + 26, card_rect.width() - 32, 22), Qt.AlignLeft | Qt.AlignVCenter, "本場已簽到 3 位")
-            samples = [("#1", "觀眾 A", "資深常客", "累積 12 場"), ("#2", "觀眾 B", "熟悉面孔", "累積 5 場"), ("#3", "觀眾 C", "初訪旅人", "累積 1 場")]
+            samples = [("#1", "測試觀眾 A", "常駐夥伴", "累積 20 場"), ("#2", "測試觀眾 B", "熟面孔", "累積 5 場"), ("#3", "測試觀眾 C", "初訪旅人", "累積 1 場")]
             ry = card_rect.y() + 56.0
             for rk, nm, tg, st in samples:
                 p.setFont(self._mk_font(font_fam, max(10, base_pt - 3), bold=True))
@@ -1182,7 +1453,7 @@ class CheckinStylePreviewWidget(QWidget):
             return
 
         cw = min(w - 36.0, max(320.0, float(cfg.get("width", 440) or 440)))
-        ch = 114.0
+        ch = 118.0
         card_rect = QRectF((w - cw) * 0.5, (h - ch) * 0.5, cw, ch)
         draw_jp_card_frame(
             p,
@@ -1198,27 +1469,27 @@ class CheckinStylePreviewWidget(QWidget):
             compact=True,
         )
         av_size = 48.0
-        av_rect = QRectF(card_rect.x() + 18.0, card_rect.y() + (card_rect.height() - av_size) * 0.5 + 4.0, av_size, av_size)
+        av_rect = QRectF(card_rect.x() + 18.0, card_rect.y() + (card_rect.height() - av_size) * 0.5 + 2.0, av_size, av_size)
         p.setBrush(acc)
         p.setPen(QPen(QColor(bd_col), 1.2))
         p.drawEllipse(av_rect)
         p.setPen(QColor("#ffffff") if acc.lightness() < 150 else QColor("#18181b"))
         p.setFont(self._mk_font(font_fam, max(13, base_pt + 1), bold=True))
-        p.drawText(av_rect, Qt.AlignCenter, "星")
+        p.drawText(av_rect, Qt.AlignCenter, "A")
 
         tx = av_rect.right() + 14.0
         tw = max(120.0, card_rect.right() - tx - 16.0)
-        top_y = card_rect.y() + 26.0
+        top_y = card_rect.y() + 24.0
         f_name = self._mk_font(font_fam, base_pt, bold=True)
         p.setFont(f_name)
         p.setPen(ink)
-        p.drawText(QRectF(tx, top_y, tw * 0.58, 28.0), Qt.AlignLeft | Qt.AlignVCenter, "小星觀眾")
+        p.drawText(QRectF(tx, top_y, tw * 0.58, 26.0), Qt.AlignLeft | Qt.AlignVCenter, "測試觀眾 A")
 
         f_badge = self._mk_font(font_fam, max(9, base_pt - 4), bold=True)
-        badge_txt = "資深常客"
+        badge_txt = "忠實聽眾"
         badge_w = QFontMetrics(f_badge).horizontalAdvance(badge_txt) + 16.0
-        bx = min(tx + QFontMetrics(f_name).horizontalAdvance("小星觀眾") + 8.0, card_rect.right() - badge_w - 14.0)
-        b_rect = QRectF(bx, top_y + 4.0, badge_w, 20.0)
+        bx = min(tx + QFontMetrics(f_name).horizontalAdvance("測試觀眾 A") + 8.0, card_rect.right() - badge_w - 14.0)
+        b_rect = QRectF(bx, top_y + 3.0, badge_w, 20.0)
         b_bg = QColor(ac_col)
         b_bg.setAlpha(34)
         p.setBrush(b_bg)
@@ -1230,7 +1501,24 @@ class CheckinStylePreviewWidget(QWidget):
 
         p.setFont(self._mk_font(font_fam, max(10, base_pt - 3), bold=False))
         p.setPen(muted)
-        p.drawText(QRectF(tx, top_y + 32.0, tw, 22.0), Qt.AlignLeft | Qt.AlignVCenter, "第 1 位簽到  ·  累積 12 場  ·  連續 5 場")
+        p.drawText(QRectF(tx, top_y + 28.0, tw, 20.0), Qt.AlignLeft | Qt.AlignVCenter, "第 1 位簽到  ·  累積 14 場  ·  連續 5 場")
+
+        bar_y = card_rect.bottom() - 16.0
+        f_tiny = self._mk_font(font_fam, max(8, base_pt - 6), bold=False)
+        p.setFont(f_tiny)
+        p.setPen(muted)
+        prog_lbl = "下一稱號 常駐夥伴 (14/20)"
+        lbl_w = min(tw * 0.58, QFontMetrics(f_tiny).horizontalAdvance(prog_lbl) + 6.0)
+        p.drawText(QRectF(tx, bar_y - 6.0, lbl_w, 14.0), Qt.AlignLeft | Qt.AlignVCenter, prog_lbl)
+        tr_x = tx + lbl_w + 6.0
+        tr_w = max(40.0, card_rect.right() - 16.0 - tr_x)
+        p.setPen(Qt.NoPen)
+        tr_bg = QColor(bd_col)
+        tr_bg.setAlpha(70)
+        p.setBrush(tr_bg)
+        p.drawRoundedRect(QRectF(tr_x, bar_y, tr_w, 3.0), 1.5, 1.5)
+        p.setBrush(acc)
+        p.drawRoundedRect(QRectF(tr_x, bar_y, tr_w * 0.40, 3.0), 1.5, 1.5)
         p.end()
 
 
@@ -1342,6 +1630,13 @@ class CheckinManagerDialog(QDialog):
             f"border: 1px solid {BORDER_SUBTLE}; padding: 4px 10px;"
         )
 
+        self.btn_sync_history = QPushButton(" 同步觀眾管理紀錄")
+        self.btn_sync_history.setIcon(get_duotone_icon("audience", 13, "cyan"))
+        self.btn_sync_history.setFixedHeight(30)
+        self.btn_sync_history.setCursor(Qt.PointingHandCursor)
+        self.btn_sync_history.setToolTip("讀取「觀眾管理」所有歷史場次發言紀錄，自動回補累積簽到、連簽與里程碑稱號（不重複計數）")
+        self.btn_sync_history.clicked.connect(self._on_sync_audience_history)
+
         self.btn_new_session = QPushButton(" 開啟新場次簽到")
         self.btn_new_session.setIcon(get_duotone_icon("refresh", 13, "blue"))
         self.btn_new_session.setFixedHeight(30)
@@ -1351,21 +1646,22 @@ class CheckinManagerDialog(QDialog):
 
         top_bar.addWidget(self.cmb_board_view, 1)
         top_bar.addWidget(self.lbl_session_cnt)
+        top_bar.addWidget(self.btn_sync_history)
         top_bar.addWidget(self.btn_new_session)
         bv.addLayout(top_bar)
 
         self.board_table = QTableWidget(0, 6)
-        self.board_table.setHorizontalHeaderLabels(["名次", "觀眾名稱", "平台", "累積場次", "連續簽到", "目前稱號"])
+        self.board_table.setHorizontalHeaderLabels(["名次", "觀眾名稱", "平台", "累積場次", "連續簽到", "稱號與進度"])
         self.board_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.board_table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.board_table.verticalHeader().setVisible(False)
         self.board_table.setShowGrid(False)
         self.board_table.setColumnWidth(0, 56)
         self.board_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
-        self.board_table.setColumnWidth(2, 78)
-        self.board_table.setColumnWidth(3, 84)
-        self.board_table.setColumnWidth(4, 96)
-        self.board_table.setColumnWidth(5, 130)
+        self.board_table.setColumnWidth(2, 88)
+        self.board_table.setColumnWidth(3, 76)
+        self.board_table.setColumnWidth(4, 98)
+        self.board_table.setColumnWidth(5, 178)
         self.board_table.setStyleSheet(
             f"QTableWidget {{ background-color: {BG_MANTLE}; border: 1px solid {BORDER_SUBTLE}; border-radius: 0px; }}"
             "QTableWidget::item { border-bottom: 1px solid #1d2130; padding: 4px 6px; }"
@@ -1388,15 +1684,17 @@ class CheckinManagerDialog(QDialog):
         self.chk_ms_sound.stateChanged.connect(self._on_ms_sound_changed)
         mv.addWidget(self.chk_ms_sound)
 
-        lbl_ms_hint = QLabel("當觀眾累積簽到剛好達標時，OBS 簽到浮窗會自動切換為極簡黑金紀念卡片並頒發稱號：")
+        lbl_ms_hint = QLabel("里程碑會依門檻由低至高自動分成 5 階漸進視覺與音效（Tier I 啟程 → Tier V 典藏），卡片底部也會顯示下一階進度條：")
+        lbl_ms_hint.setWordWrap(True)
         lbl_ms_hint.setStyleSheet(f"font-size: 12px; color: {TEXT_MUTED};")
         mv.addWidget(lbl_ms_hint)
 
-        self.ms_table = QTableWidget(0, 2)
-        self.ms_table.setHorizontalHeaderLabels(["達成累積場次", "頒發稱號名稱"])
+        self.ms_table = QTableWidget(0, 3)
+        self.ms_table.setHorizontalHeaderLabels(["漸進階級", "達成累積場次", "頒發稱號名稱"])
         self.ms_table.verticalHeader().setVisible(False)
-        self.ms_table.setColumnWidth(0, 150)
-        self.ms_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.ms_table.setColumnWidth(0, 140)
+        self.ms_table.setColumnWidth(1, 130)
+        self.ms_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         self.ms_table.setStyleSheet(
             f"QTableWidget {{ background-color: {BG_MANTLE}; border: 1px solid {BORDER_SUBTLE}; border-radius: 0px; }}"
             "QTableWidget::item { padding: 4px 8px; }"
@@ -1473,6 +1771,27 @@ class CheckinManagerDialog(QDialog):
 
         self.style_preview = CheckinStylePreviewWidget(self._cfg, prev_card)
         pv.addWidget(self.style_preview)
+
+        # 漸進里程碑 5 階快速預覽列（僅於預覽「里程碑解鎖」時顯示）
+        self._tier_bar_widget = QWidget()
+        t_row = QHBoxLayout(self._tier_bar_widget)
+        t_row.setContentsMargins(0, 0, 0, 0)
+        t_row.setSpacing(6)
+        lbl_tr = QLabel("漸進階級預覽：")
+        lbl_tr.setStyleSheet(f"font-size: 11px; color: {TEXT_MUTED};")
+        t_row.addWidget(lbl_tr)
+        self._prev_tier_btns: Dict[int, QPushButton] = {}
+        for t_num in range(1, 6):
+            sp = MILESTONE_TIER_SPECS[t_num]
+            tb = QPushButton(f"{sp['roman']} {sp['name']}")
+            tb.setFixedHeight(22)
+            tb.setCursor(Qt.PointingHandCursor)
+            tb.clicked.connect(lambda _c=False, tn=t_num: self._set_preview_tier(tn))
+            self._prev_tier_btns[t_num] = tb
+            t_row.addWidget(tb)
+        t_row.addStretch()
+        self._tier_bar_widget.setVisible(False)
+        pv.addWidget(self._tier_bar_widget)
         sv.addWidget(prev_card)
 
         self.preset_bar = StylePresetBar(
@@ -1610,6 +1929,18 @@ class CheckinManagerDialog(QDialog):
         if self.main_app and hasattr(self.main_app, "toggle_checkin_obs"):
             self.main_app.toggle_checkin_obs()
 
+    def _on_sync_audience_history(self) -> None:
+        res = self.engine.sync_from_audience_history()
+        self.refresh_board_table()
+        # 同步完若主程式正在顯示觀眾管理頁，順便更新該頁卡片
+        if self.main_app and hasattr(self.main_app, "show_toast"):
+            if res.get("sessions_total", 0) > 0:
+                self.main_app.show_toast(
+                    f"已從觀眾管理同步 {res['sessions_total']} 場歷史紀錄（共 {res['total_viewers']} 位觀眾、{res['total_records']} 筆簽到）"
+                )
+            else:
+                self.main_app.show_toast("觀眾管理目前尚無可匯入的歷史發言場次")
+
     def _on_start_new_session(self) -> None:
         self.engine.start_new_session()
         self.refresh_board_table()
@@ -1619,7 +1950,7 @@ class CheckinManagerDialog(QDialog):
     def refresh_board_table(self) -> None:
         sid = self.engine.active_session_id()
         stitle = self.engine.active_session_title()
-        self.lbl_session_info.setText(f"目前場次：{stitle}  （自動記錄觀眾本場首次發言）")
+        self.lbl_session_info.setText(f"目前場次：{stitle}  （自動記錄首句發言 · 可同步觀眾管理歷史紀錄）")
         cnt = self.engine.current_session_count()
         self.lbl_session_cnt.setText(f"本場已簽到 {cnt} 位")
 
@@ -1631,10 +1962,10 @@ class CheckinManagerDialog(QDialog):
 
         if view_mode == "session":
             rows = db.get_session_checkins(sid, milestones=ms)
-            self.board_table.setHorizontalHeaderLabels(["順位", "觀眾名稱", "平台", "累積場次", "連續簽到", "稱號"])
+            self.board_table.setHorizontalHeaderLabels(["順位", "觀眾名稱", "平台", "累積場次", "連續簽到", "稱號與進度"])
         else:
             rows = db.get_checkin_leaderboard(sort_by=view_mode, limit=150, milestones=ms)
-            self.board_table.setHorizontalHeaderLabels(["名次", "觀眾名稱", "平台", "累積場次", "連續 / 最高", "目前稱號"])
+            self.board_table.setHorizontalHeaderLabels(["名次", "觀眾名稱", "平台", "累積場次", "連續 / 最高", "稱號與進度"])
 
         self.board_table.setRowCount(len(rows))
         for idx, r in enumerate(rows):
@@ -1643,25 +1974,37 @@ class CheckinManagerDialog(QDialog):
             rem = str(r.get("remark") or "").strip()
             nm_disp = f"{nm}  ({rem})" if rem else nm
             plat = str(r.get("platform") or "YouTube")
-            tot_txt = f"{int(r.get('total_checkins', 0))} 場"
+            tot_n = int(r.get("total_checkins", 0) or 0)
+            tot_txt = f"{tot_n} 場"
             if view_mode == "session":
                 st_txt = f"連 {int(r.get('streak', 1))} 場"
             else:
                 st_txt = f"連 {int(r.get('current_streak', 0))} / 最高 {int(r.get('max_streak', 0))}"
             badge = str(r.get("title_badge") or "-")
+            lv_i = int(r.get("milestone_level", 0) or 0)
+            nxt_th = int(r.get("next_threshold", 0) or 0)
+            if badge != "-":
+                prog_s = f" ({tot_n}/{nxt_th})" if nxt_th > 0 else " ★MAX"
+                badge_disp = f"Lv.{lv_i} {badge}{prog_s}" if lv_i > 0 else f"{badge}{prog_s}"
+            else:
+                badge_disp = "-"
 
-            vals = (rk_txt, nm_disp, plat, tot_txt, st_txt, badge)
+            tier_n = int(r.get("milestone_tier", 0) or 0)
+            vals = (rk_txt, nm_disp, plat, tot_txt, st_txt, badge_disp)
             for col, text in enumerate(vals):
                 it = QTableWidgetItem(text)
                 if col in (0, 2, 3, 4):
                     it.setTextAlignment(Qt.AlignCenter)
-                from theme import theme_hex
+                from theme import get_ui_theme, theme_hex
                 if col == 0 and idx < 3:
                     it.setData(Qt.UserRole + 99, ACCENT_YELLOW)
                     it.setForeground(QColor(theme_hex(ACCENT_YELLOW)))
                 elif col == 5 and badge != "-":
-                    it.setData(Qt.UserRole + 99, ACCENT_CYAN)
-                    it.setForeground(QColor(theme_hex(ACCENT_CYAN)))
+                    sp_t = MILESTONE_TIER_SPECS.get(max(1, min(5, tier_n)), {})
+                    t_dark = sp_t.get("accent", ACCENT_CYAN)
+                    t_light = sp_t.get("light_ink", theme_hex(ACCENT_CYAN))
+                    it.setData(Qt.UserRole + 99, t_dark)
+                    it.setForeground(QColor(t_light if get_ui_theme() == "light" else t_dark))
                 self.board_table.setItem(idx, col, it)
 
     def _populate_milestone_table(self, milestones: List[dict]) -> None:
@@ -1669,22 +2012,38 @@ class CheckinManagerDialog(QDialog):
             [m for m in (milestones or []) if isinstance(m, dict)],
             key=lambda x: int(x.get("count", 0) or 0),
         )
-        self.ms_table.setRowCount(len(ordered))
+        n_ms = len(ordered)
+        self.ms_table.setRowCount(n_ms)
+        from theme import get_ui_theme
+        is_light = get_ui_theme() == "light"
         for i, m in enumerate(ordered):
+            tier = compute_milestone_tier(i + 1, n_ms)
+            sp = MILESTONE_TIER_SPECS[tier]
+            it_tier = QTableWidgetItem(f"{sp['roman']} · {sp['name']} (Lv.{i + 1})")
+            it_tier.setFlags(it_tier.flags() & ~Qt.ItemIsEditable)
+            it_tier.setTextAlignment(Qt.AlignCenter)
+            it_tier.setData(Qt.UserRole + 99, sp["accent"])
+            it_tier.setForeground(QColor(sp["light_ink"] if is_light else sp["accent"]))
+
             it_c = QTableWidgetItem(str(int(m.get("count", 1) or 1)))
             it_c.setTextAlignment(Qt.AlignCenter)
             it_t = QTableWidgetItem(str(m.get("title") or ""))
-            self.ms_table.setItem(i, 0, it_c)
-            self.ms_table.setItem(i, 1, it_t)
+            self.ms_table.setItem(i, 0, it_tier)
+            self.ms_table.setItem(i, 1, it_c)
+            self.ms_table.setItem(i, 2, it_t)
 
     def _add_milestone_row(self) -> None:
         r = self.ms_table.rowCount()
         self.ms_table.insertRow(r)
-        it_c = QTableWidgetItem("20")
+        it_tier = QTableWidgetItem("儲存後自動分配")
+        it_tier.setFlags(it_tier.flags() & ~Qt.ItemIsEditable)
+        it_tier.setTextAlignment(Qt.AlignCenter)
+        it_c = QTableWidgetItem("30")
         it_c.setTextAlignment(Qt.AlignCenter)
-        self.ms_table.setItem(r, 0, it_c)
-        self.ms_table.setItem(r, 1, QTableWidgetItem("新稱號"))
-        self.ms_table.setCurrentCell(r, 1)
+        self.ms_table.setItem(r, 0, it_tier)
+        self.ms_table.setItem(r, 1, it_c)
+        self.ms_table.setItem(r, 2, QTableWidgetItem("新稱號"))
+        self.ms_table.setCurrentCell(r, 2)
 
     def _del_milestone_row(self) -> None:
         r = self.ms_table.currentRow()
@@ -1699,8 +2058,8 @@ class CheckinManagerDialog(QDialog):
         parsed: List[dict] = []
         seen_counts = set()
         for r in range(self.ms_table.rowCount()):
-            c_it = self.ms_table.item(r, 0)
-            t_it = self.ms_table.item(r, 1)
+            c_it = self.ms_table.item(r, 1)
+            t_it = self.ms_table.item(r, 2)
             try:
                 cnt = int((c_it.text() if c_it else "").strip())
             except ValueError:
@@ -1715,7 +2074,7 @@ class CheckinManagerDialog(QDialog):
         self._save_and_emit()
         self.refresh_board_table()
         if self.main_app and hasattr(self.main_app, "show_toast"):
-            self.main_app.show_toast("已儲存里程碑稱號設定")
+            self.main_app.show_toast("已儲存漸進里程碑稱號設定")
 
     def _on_enabled_changed(self, state: int) -> None:
         self._cfg()["enabled"] = state == Qt.Checked
@@ -1787,11 +2146,33 @@ class CheckinManagerDialog(QDialog):
         if hasattr(self, "style_preview"):
             self.style_preview.set_preview_kind(kind)
             self.style_preview.update()
+        if hasattr(self, "_tier_bar_widget"):
+            self._tier_bar_widget.setVisible(kind == "milestone")
+            if kind == "milestone":
+                self._set_preview_tier(getattr(self.style_preview, "_preview_tier", 4))
         for k, btn in getattr(self, "_prev_mode_btns", {}).items():
             if k == kind:
-                btn.setStyleSheet(PRIMARY_BTN_STYLE + " QPushButton { padding: 2px 10px; font-size: 11px; }")
+                raw_qss = PRIMARY_BTN_STYLE + " QPushButton { padding: 2px 10px; font-size: 11px; }"
+                btn.setProperty("_ytsc_dark_qss", raw_qss)
+                btn.setStyleSheet(remap_stylesheet_for_theme(raw_qss))
             else:
-                btn.setStyleSheet("QPushButton { padding: 2px 10px; font-size: 11px; }")
+                raw_qss = "QPushButton { padding: 2px 10px; font-size: 11px; }"
+                btn.setProperty("_ytsc_dark_qss", raw_qss)
+                btn.setStyleSheet(remap_stylesheet_for_theme(raw_qss))
+
+    def _set_preview_tier(self, tier: int) -> None:
+        t = max(1, min(5, int(tier or 1)))
+        if hasattr(self, "style_preview"):
+            self.style_preview.set_preview_tier(t)
+        for tn, btn in getattr(self, "_prev_tier_btns", {}).items():
+            if tn == t:
+                raw_qss = PRIMARY_BTN_STYLE + " QPushButton { padding: 1px 8px; font-size: 10px; }"
+                btn.setProperty("_ytsc_dark_qss", raw_qss)
+                btn.setStyleSheet(remap_stylesheet_for_theme(raw_qss))
+            else:
+                raw_qss = "QPushButton { padding: 1px 8px; font-size: 10px; }"
+                btn.setProperty("_ytsc_dark_qss", raw_qss)
+                btn.setStyleSheet(remap_stylesheet_for_theme(raw_qss))
 
     def _on_style_ui_changed(self, *_args) -> None:
         if getattr(self, "_loading_ui", False):

@@ -3466,13 +3466,17 @@ class SCApp(QWidget):
                 f"border-radius: 0px; padding:1px 7px; font-size:11px; font-weight:bold;'>"
                 f"{html.escape(tag)}</span>"
             )
+        if hasattr(self, "checkin_engine") and not getattr(self.checkin_engine, "_auto_history_synced", False):
+            self.checkin_engine._ensure_session_sync()
         chk_cfg = get_checkin_cfg(self)
         chk_stats = self.audience_db.get_viewer_checkin_stats(viewer_key, milestones=chk_cfg.get("milestones"))
         chk_badge = str(chk_stats.get("title_badge") or "").strip()
+        chk_lv = int(chk_stats.get("milestone_level", 0) or 0)
+        chk_lv_prefix = f"Lv.{chk_lv} " if chk_lv > 0 else ""
         chk_badge_html = (
             f" <span style='background-color:#2b2721; color:#e8cf94; border:1px solid #5c5040; "
             f"border-radius: 0px; padding:1px 7px; font-size:11px; font-weight:bold;'>"
-            f"✦ {html.escape(chk_badge)}</span>"
+            f"✦ {chk_lv_prefix}{html.escape(chk_badge)}</span>"
             if chk_badge
             else ""
         )
@@ -3501,9 +3505,11 @@ class SCApp(QWidget):
         chk_tot = int(chk_stats.get("total_checkins", 0) or 0)
         chk_cur = int(chk_stats.get("current_streak", 0) or 0)
         chk_max = int(chk_stats.get("max_streak", 0) or 0)
+        chk_nxt = int(chk_stats.get("next_threshold", 0) or 0)
         self.detail_kpi_checkin.setText(f"{chk_tot} 場" if chk_tot > 0 else "0 場")
         if chk_tot > 0:
-            self.detail_kpi_checkin_sub.setText(f"連 {chk_cur} 場 · 最高 {chk_max} 場")
+            nxt_hint = f" · 下階 {chk_tot}/{chk_nxt}" if chk_nxt > 0 else " · ★滿階"
+            self.detail_kpi_checkin_sub.setText(f"連 {chk_cur} · 最高 {chk_max}{nxt_hint}")
         else:
             self.detail_kpi_checkin_sub.setText("尚無簽到紀錄")
 

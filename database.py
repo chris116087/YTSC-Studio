@@ -1268,14 +1268,25 @@ class AudienceDatabase:
                 print(f"[DB] delete_viewer error: {e}")
 
     # ==========================================
-    # 直播場次簽到系統（場次制累積 / 連續簽到 Streak / 稱號 / 排行榜）
+    # 直播場次簽到系統（場次制累積 / 連續簽到 Streak / 漸進里程碑稱號 / 排行榜）
     # ==========================================
     @staticmethod
-    def _resolve_milestone_badge(total_count: int, milestones: Optional[List[dict]] = None) -> Tuple[str, bool, int]:
-        """回傳 (目前最高稱號, 是否剛好於本次解鎖里程碑, 本次解鎖門檻)。"""
-        if not milestones or total_count <= 0:
-            return "", False, 0
-        valid = []
+    def _resolve_milestone_progress(total_count: int, milestones: Optional[List[dict]] = None) -> dict:
+        """計算漸進式里程碑階級、目前稱號、本次是否解鎖與下一階目標。"""
+        empty = {
+            "title_badge": "",
+            "milestone_unlocked": False,
+            "milestone_threshold": 0,
+            "milestone_tier": 0,
+            "milestone_level": 0,
+            "milestone_total": 0,
+            "prev_threshold": 0,
+            "next_threshold": 0,
+            "next_title": "",
+        }
+        if not milestones:
+            return empty
+        valid: List[Tuple[int, str]] = []
         for m in milestones:
             try:
                 th = int(m.get("count", 0) or 0)
@@ -1285,16 +1296,271 @@ class AudienceDatabase:
             except Exception:
                 continue
         valid.sort(key=lambda x: x[0])
+        if not valid:
+            return empty
+
+        n_ms = len(valid)
+        if total_count <= 0:
+            empty["milestone_total"] = n_ms
+            empty["next_threshold"] = valid[0][0]
+            empty["next_title"] = valid[0][1]
+            return empty
+
         best_title = ""
         unlocked = False
         unlocked_th = 0
-        for th, tl in valid:
+        level_idx = 0
+        prev_th = 0
+        next_th = 0
+        next_title = ""
+
+        for idx, (th, tl) in enumerate(valid, 1):
             if total_count >= th:
                 best_title = tl
-            if total_count == th:
-                unlocked = True
-                unlocked_th = th
-        return best_title, unlocked, unlocked_th
+                level_idx = idx
+                prev_th = th
+                if total_count == th:
+                    unlocked = True
+                    unlocked_th = th
+            elif next_th == 0:
+                next_th = th
+                next_title = tl
+
+        if level_idx <= 0:
+            tier = 0
+        elif n_ms <= 5:
+            tier = level_idx
+        else:
+            tier = 1 + int(round((level_idx - 1) * 4.0 / max(1, n_ms - 1)))
+        tier = max(0, min(5, tier))
+
+        return {
+            "title_badge": best_title,
+            "milestone_unlocked": unlocked,
+            "milestone_threshold": unlocked_th,
+            "milestone_tier": tier,
+            "milestone_level": level_idx,
+            "milestone_total": n_ms,
+            "prev_threshold": prev_th,
+            "next_threshold": next_th,
+            "next_title": next_title,
+        }
+
+    @classmethod
+    def _resolve_milestone_badge(cls, total_count: int, milestones: Optional[List[dict]] = None) -> Tuple[str, bool, int]:
+        """回傳 (目前最高稱號, 是否剛好於本次解鎖里程碑, 本次解鎖門檻)。"""
+        prog = cls._resolve_milestone_progress(total_count, milestones)
+        return prog["title_badge"], prog["milestone_unlocked"], prog["milestone_threshold"]
+
+    def count_unsynced_audience_sessions(self) -> int:
+        """回傳觀眾管理（messages）中有紀錄、但尚未同步進 checkin_sessions 的歷史場次數。"""
+        if self._closed:
+            return 0
+        with self.lock:
+            if self._closed:
+                return 0
+            try:
+                cur = self.conn.cursor()
+                cur.execute(
+                    """
+                    SELECT COUNT(DISTINCT m.session_id) AS cnt
+                    FROM messages m
+                    WHERE m.session_id IS NOT NULL AND m.session_id != ''
+                      AND NOT EXISTS (
+                          SELECT 1 FROM checkin_sessions cs WHERE cs.session_id = m.session_id
+                      )
+                    """
+                )
+                row = cur.fetchone()
+                return int(row["cnt"] or 0) if row else 0
+            except sqlite3.Error:
+                return 0
+
+    def sync_checkins_from_audience_history(self, milestones: Optional[List[dict]] = None) -> dict:
+        """
+        從觀眾管理資料庫（sessions + messages + viewers）回補歷史簽到紀錄，並依時間軸
+        重新計算每位觀眾的真實累積場次、連續簽到 (Streak)、本場順位與漸進里程碑稱號。
+        完全冪等（重複執行不會重複計數），並保留任何已存在的手動簽到場次。
+        """
+        empty = {"sessions_total": 0, "sessions_added": 0, "records_added": 0, "total_records": 0, "total_viewers": 0}
+        if self._closed:
+            return empty
+        with self.lock:
+            if self._closed:
+                return empty
+            try:
+                cur = self.conn.cursor()
+
+                # 1. 蒐集所有歷史場次（messages/sessions 與現有 checkin_sessions 聯集）
+                sess_map: Dict[str, dict] = {}
+                cur.execute("SELECT session_id, title, started_at FROM checkin_sessions")
+                existing_sids = set()
+                for r in cur.fetchall():
+                    sid = str(r["session_id"] or "").strip()
+                    if sid:
+                        existing_sids.add(sid)
+                        sess_map[sid] = {
+                            "session_id": sid,
+                            "title": str(r["title"] or sid),
+                            "started_at": str(r["started_at"] or ""),
+                        }
+
+                cur.execute(
+                    """
+                    SELECT m.session_id,
+                           MIN(m.timestamp) AS first_ts,
+                           COALESCE(s.title, '') AS s_title,
+                           COALESCE(s.start_time, '') AS s_start
+                    FROM messages m
+                    LEFT JOIN sessions s ON s.session_id = m.session_id
+                    WHERE m.session_id IS NOT NULL AND m.session_id != ''
+                    GROUP BY m.session_id
+                    """
+                )
+                msg_sids: List[str] = []
+                sessions_added = 0
+                for r in cur.fetchall():
+                    sid = str(r["session_id"] or "").strip()
+                    if not sid:
+                        continue
+                    msg_sids.append(sid)
+                    started = str(r["s_start"] or r["first_ts"] or "").strip()
+                    title = str(r["s_title"] or "").strip() or sid
+                    if sid not in sess_map:
+                        sessions_added += 1
+                        sess_map[sid] = {"session_id": sid, "title": title, "started_at": started}
+                    else:
+                        if not sess_map[sid]["started_at"] or (started and started < sess_map[sid]["started_at"]):
+                            sess_map[sid]["started_at"] = started
+                        if sess_map[sid]["title"] == sid and title != sid:
+                            sess_map[sid]["title"] = title
+
+                if not sess_map:
+                    return empty
+
+                # 2. 依時間軸重新編排 checkin_sessions 的嚴格遞增 seq_order
+                ordered_sessions = sorted(
+                    sess_map.values(),
+                    key=lambda x: (x["started_at"] or "9999-99-99", x["session_id"]),
+                )
+                seq_by_sid: Dict[str, int] = {}
+                for seq_idx, sinfo in enumerate(ordered_sessions, 1):
+                    sid = sinfo["session_id"]
+                    seq_by_sid[sid] = seq_idx
+                    if sid in existing_sids:
+                        cur.execute(
+                            "UPDATE checkin_sessions SET seq_order = ?, title = ?, started_at = ? WHERE session_id = ?",
+                            (seq_idx, sinfo["title"], sinfo["started_at"] or datetime.now().strftime("%Y-%m-%d %H:%M:%S"), sid),
+                        )
+                    else:
+                        cur.execute(
+                            "INSERT INTO checkin_sessions (session_id, seq_order, title, started_at) VALUES (?, ?, ?, ?)",
+                            (sid, seq_idx, sinfo["title"], sinfo["started_at"] or datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+                        )
+
+                # 3. 從 messages 補齊各場次缺少的觀眾簽到（每人每場取最早一次發言）
+                records_added = 0
+                for sid in msg_sids:
+                    cur.execute(
+                        "SELECT viewer_key FROM checkin_records WHERE session_id = ?",
+                        (sid,),
+                    )
+                    already = {str(r["viewer_key"]) for r in cur.fetchall()}
+
+                    cur.execute(
+                        """
+                        SELECT m.viewer_key,
+                               MIN(m.timestamp) AS first_ts,
+                               COALESCE(v.latest_name, m.viewer_key) AS display_name,
+                               COALESCE(v.platform, 'YouTube') AS platform,
+                               COALESCE(v.avatar_url, '') AS avatar_url,
+                               COALESCE(v.is_member, 0) AS is_member
+                        FROM messages m
+                        LEFT JOIN viewers v ON v.viewer_key = m.viewer_key
+                        WHERE m.session_id = ?
+                        GROUP BY m.viewer_key
+                        ORDER BY MIN(m.id) ASC
+                        """,
+                        (sid,),
+                    )
+                    for r in cur.fetchall():
+                        vkey = str(r["viewer_key"] or "").strip()
+                        if not vkey or vkey in already:
+                            continue
+                        already.add(vkey)
+                        cur.execute(
+                            """
+                            INSERT INTO checkin_records (
+                                viewer_key, session_id, display_name, platform, avatar_url, is_member,
+                                rank_in_session, total_after, streak_after, milestone_title, checked_in_at
+                            ) VALUES (?, ?, ?, ?, ?, ?, 1, 1, 1, '', ?)
+                            """,
+                            (
+                                vkey,
+                                sid,
+                                str(r["display_name"] or vkey),
+                                str(r["platform"] or "YouTube"),
+                                str(r["avatar_url"] or ""),
+                                int(r["is_member"] or 0),
+                                str(r["first_ts"] or sess_map[sid]["started_at"] or datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+                            ),
+                        )
+                        records_added += 1
+
+                # 4. 依時間順序重算所有紀錄的 rank_in_session / total_after / streak_after / milestone_title
+                viewer_total: Dict[str, int] = {}
+                viewer_last_seq: Dict[str, int] = {}
+                viewer_streak: Dict[str, int] = {}
+                total_records = 0
+
+                for sinfo in ordered_sessions:
+                    sid = sinfo["session_id"]
+                    cur_seq = seq_by_sid[sid]
+                    cur.execute(
+                        """
+                        SELECT id, viewer_key
+                        FROM checkin_records
+                        WHERE session_id = ?
+                        ORDER BY checked_in_at ASC, id ASC
+                        """,
+                        (sid,),
+                    )
+                    s_rows = cur.fetchall()
+                    for rk, r in enumerate(s_rows, 1):
+                        rec_id = int(r["id"])
+                        vkey = str(r["viewer_key"])
+                        prev_tot = viewer_total.get(vkey, 0)
+                        new_tot = prev_tot + 1
+                        if viewer_last_seq.get(vkey, -999) == cur_seq - 1:
+                            new_st = viewer_streak.get(vkey, 0) + 1
+                        else:
+                            new_st = 1
+                        viewer_total[vkey] = new_tot
+                        viewer_last_seq[vkey] = cur_seq
+                        viewer_streak[vkey] = new_st
+                        badge, _, _ = self._resolve_milestone_badge(new_tot, milestones)
+                        cur.execute(
+                            """
+                            UPDATE checkin_records
+                            SET rank_in_session = ?, total_after = ?, streak_after = ?, milestone_title = ?
+                            WHERE id = ?
+                            """,
+                            (rk, new_tot, new_st, badge, rec_id),
+                        )
+                        total_records += 1
+
+                self.conn.commit()
+                return {
+                    "sessions_total": len(ordered_sessions),
+                    "sessions_added": sessions_added,
+                    "records_added": records_added,
+                    "total_records": total_records,
+                    "total_viewers": len(viewer_total),
+                }
+            except sqlite3.Error as e:
+                self.conn.rollback()
+                print(f"[DB] sync_checkins_from_audience_history error: {e}")
+                return empty
 
     def record_session_checkin(
         self,
@@ -1383,7 +1649,10 @@ class AudienceDatabase:
                 )
                 rank_in_session = int(cur.fetchone()["cnt"] or 0) + 1
 
-                title_badge, unlocked, unlocked_th = self._resolve_milestone_badge(new_total, milestones)
+                prog = self._resolve_milestone_progress(new_total, milestones)
+                title_badge = prog["title_badge"]
+                unlocked = prog["milestone_unlocked"]
+                unlocked_th = prog["milestone_threshold"]
 
                 cur.execute(
                     """
@@ -1421,6 +1690,12 @@ class AudienceDatabase:
                     "title_badge": title_badge,
                     "milestone_unlocked": unlocked,
                     "milestone_threshold": unlocked_th,
+                    "milestone_tier": prog["milestone_tier"],
+                    "milestone_level": prog["milestone_level"],
+                    "milestone_total": prog["milestone_total"],
+                    "prev_threshold": prog["prev_threshold"],
+                    "next_threshold": prog["next_threshold"],
+                    "next_title": prog["next_title"],
                     "checked_in_at": now_str,
                 }
             except sqlite3.Error as e:
@@ -1479,7 +1754,8 @@ class AudienceDatabase:
             last_seq = int(last["seq_order"]) if last else 0
             # 若最近一次簽到就在目前場次或上一場次，連續紀錄仍延續；若已斷簽超過 1 場則目前連續歸 0
             cur_streak = int(last["streak_after"] or 0) if (last and latest_seq - last_seq <= 1) else 0
-            badge, _, _ = self._resolve_milestone_badge(total, milestones)
+            prog = self._resolve_milestone_progress(total, milestones)
+            badge = prog["title_badge"]
             if not badge and last:
                 badge = str(last["milestone_title"] or "")
             return {
@@ -1489,6 +1765,12 @@ class AudienceDatabase:
                 "last_session_id": str(last["session_id"] or "") if last else "",
                 "last_checked_in_at": str(last["checked_in_at"] or "") if last else "",
                 "title_badge": badge,
+                "milestone_tier": prog["milestone_tier"],
+                "milestone_level": prog["milestone_level"],
+                "milestone_total": prog["milestone_total"],
+                "prev_threshold": prog["prev_threshold"],
+                "next_threshold": prog["next_threshold"],
+                "next_title": prog["next_title"],
             }
 
     def get_session_checkins(self, session_id: str, milestones: Optional[List[dict]] = None) -> List[dict]:
@@ -1513,7 +1795,8 @@ class AudienceDatabase:
             out: List[dict] = []
             for row in cur.fetchall():
                 total = int(row["total_after"] or 1)
-                badge, _, _ = self._resolve_milestone_badge(total, milestones)
+                prog = self._resolve_milestone_progress(total, milestones)
+                badge = prog["title_badge"]
                 if not badge:
                     badge = str(row["milestone_title"] or "")
                 out.append({
@@ -1527,6 +1810,12 @@ class AudienceDatabase:
                     "total_checkins": total,
                     "streak": int(row["streak_after"] or 1),
                     "title_badge": badge,
+                    "milestone_tier": prog["milestone_tier"],
+                    "milestone_level": prog["milestone_level"],
+                    "milestone_total": prog["milestone_total"],
+                    "prev_threshold": prog["prev_threshold"],
+                    "next_threshold": prog["next_threshold"],
+                    "next_title": prog["next_title"],
                     "checked_in_at": str(row["checked_in_at"] or ""),
                 })
             return out
@@ -1588,7 +1877,7 @@ class AudienceDatabase:
                 max_st = int(r["max_streak"] or 0)
                 st_val, st_seq = last_streak_map.get(vkey, (0, 0))
                 cur_st = st_val if (latest_seq - st_seq <= 1) else 0
-                badge, _, _ = self._resolve_milestone_badge(total, milestones)
+                prog = self._resolve_milestone_progress(total, milestones)
                 items.append({
                     "viewer_key": vkey,
                     "display_name": str(r["display_name"] or vkey),
@@ -1598,7 +1887,13 @@ class AudienceDatabase:
                     "total_checkins": total,
                     "current_streak": cur_st,
                     "max_streak": max_st,
-                    "title_badge": badge,
+                    "title_badge": prog["title_badge"],
+                    "milestone_tier": prog["milestone_tier"],
+                    "milestone_level": prog["milestone_level"],
+                    "milestone_total": prog["milestone_total"],
+                    "prev_threshold": prog["prev_threshold"],
+                    "next_threshold": prog["next_threshold"],
+                    "next_title": prog["next_title"],
                     "last_checked_in_at": str(r["last_checked_in_at"] or ""),
                 })
 
