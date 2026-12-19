@@ -39,11 +39,15 @@ jobs:
 
       - name: Resolve release tag
         id: meta
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
         shell: pwsh
         run: |
-          $tag = "${{ github.event.inputs.tag }}"
-          if (-not $tag -and "${{ github.ref_type }}" -eq "tag") {
-            $tag = "${{ github.ref_name }}"
+          $tag = $env:INPUT_TAG
+          if (-not $tag -and $env:REF_TYPE -eq "tag") {
+            $tag = $env:REF_NAME
           }
           if (-not $tag) {
             $m = Select-String -Path ".\config.py" -Pattern 'APP_VERSION\s*=\s*"([^"]+)"' | Select-Object -First 1
@@ -69,32 +73,28 @@ jobs:
           Get-Item (Join-Path $binDir "ffmpeg.exe") | Select-Object Name, Length
 
       - name: Package YTSC-Studio ZIP
+        env:
+          ZIP_NAME: ${{ steps.meta.outputs.zip_name }}
         shell: pwsh
         run: |
           $src = (Resolve-Path "dist\YTSC Studio").Path
-          $dst = Join-Path (Resolve-Path "dist").Path "${{ steps.meta.outputs.zip_name }}"
+          $dst = Join-Path (Resolve-Path "dist").Path $env:ZIP_NAME
           if (Test-Path $dst) { Remove-Item -Force $dst }
           python -c "import os, zipfile; src=r'$src'; dst=r'$dst'; zf=zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED, compresslevel=6); [zf.write(os.path.join(r,f), os.path.relpath(os.path.join(r,f), os.path.dirname(src))) for r,_,fs in os.walk(src) for f in fs]; zf.close(); print('ZIP_MB=', round(os.path.getsize(dst)/1048576, 1))"
 
       - name: Publish GitHub Release & upload ZIP (cloud high-speed)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REL_TAG: ${{ steps.meta.outputs.tag }}
+          ZIP_NAME: ${{ steps.meta.outputs.zip_name }}
+          INPUT_NOTES: ${{ github.event.inputs.notes }}
         shell: pwsh
         run: |
-          $tag = "${{ steps.meta.outputs.tag }}"
-          $zipPath = "dist\${{ steps.meta.outputs.zip_name }}"
-          $customNotes = @"
-${{ github.event.inputs.notes }}
-"@.Trim()
+          $tag = $env:REL_TAG
+          $zipPath = Join-Path "dist" $env:ZIP_NAME
+          $customNotes = ($env:INPUT_NOTES -as [string]).Trim()
           if (-not $customNotes) {
-            $customNotes = @"
-## YTSC Studio $tag
-
-### 重點與更新說明
-- 固定執行檔名稱 `YTSC Studio.exe`，OBS 視窗擷取無需重新設定。
-- 已內附可攜式 `ffmpeg.exe` 與繁體字體，解壓縮即可使用。
-- 舊版使用者點軟體左下角「**檢查更新 / 發現新版**」即可自動備份並 100% 保留個人設定、觀眾資料與歌庫一鍵更新。
-"@
+            $customNotes = "## YTSC Studio $tag`n`n- 固定執行檔名稱 ``YTSC Studio.exe``，OBS 視窗擷取無需重新設定。`n- 已內附可攜式 ``ffmpeg.exe`` 與繁體字體，解壓縮即可使用。`n- 舊版使用者點軟體左下角「檢查更新 / 發現新版」即可自動備份並 100% 保留個人設定、觀眾資料與歌庫一鍵更新。"
           }
           $notesFile = Join-Path $env:RUNNER_TEMP "release_notes.md"
           Set-Content -Path $notesFile -Value $customNotes -Encoding UTF8
