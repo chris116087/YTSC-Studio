@@ -37,6 +37,18 @@ jobs:
           pip install -r requirements.txt
           pip install pyinstaller imageio-ffmpeg
 
+      - name: Remove outdated PyQt5 VC++ DLLs before PyInstaller scan
+        shell: pwsh
+        run: |
+          $qtBin = python -c "import os, PyQt5; print(os.path.join(os.path.dirname(PyQt5.__file__), 'Qt5', 'bin'))"
+          foreach ($dll in @("msvcp140.dll", "msvcp140_1.dll", "vcruntime140.dll", "vcruntime140_1.dll")) {
+            $p = Join-Path $qtBin $dll
+            if (Test-Path $p) {
+              Remove-Item -Force $p
+              Write-Host "Removed outdated $p"
+            }
+          }
+
       - name: Resolve release tag
         id: meta
         env:
