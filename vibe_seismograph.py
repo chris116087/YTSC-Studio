@@ -55,6 +55,7 @@ from theme import (
     TEXT_PRIMARY,
     TEXT_SUB,
     make_card_frame,
+    remap_stylesheet_for_theme,
 )
 
 _MOOD_RULES = (
@@ -608,11 +609,13 @@ class VibeSeismographDialog(QDialog):
         if is_open:
             self.btn_obs_toggle.setText(" 關閉 OBS 心電圖")
             self.btn_obs_toggle.setIcon(get_duotone_icon("stop", 14, "rose"))
-            self.btn_obs_toggle.setStyleSheet(STOP_BTN_STYLE)
+            self.btn_obs_toggle.setProperty("_ytsc_dark_qss", STOP_BTN_STYLE)
+            self.btn_obs_toggle.setStyleSheet(remap_stylesheet_for_theme(STOP_BTN_STYLE))
         else:
             self.btn_obs_toggle.setText(" 開啟 OBS 心電圖")
             self.btn_obs_toggle.setIcon(get_duotone_icon("play", 14, "green"))
-            self.btn_obs_toggle.setStyleSheet(SUCCESS_BTN_STYLE)
+            self.btn_obs_toggle.setProperty("_ytsc_dark_qss", SUCCESS_BTN_STYLE)
+            self.btn_obs_toggle.setStyleSheet(remap_stylesheet_for_theme(SUCCESS_BTN_STYLE))
 
     def _toggle_obs(self) -> None:
         if self.main_app and hasattr(self.main_app, "toggle_vibe_obs"):
