@@ -537,7 +537,9 @@ class CheckinEngine(QObject):
                 "is_test": True,
             }
         else:
-            tot = 3 + (self._test_seq % 6)
+            # 一般簽到測試依序輪播 Tier 1 → Tier 5 觀眾，方便一次檢視各里程碑階級的進場視覺差異
+            sample_tots = [2, 6, 14, 55, 118]
+            tot = sample_tots[(self._test_seq - 1) % len(sample_tots)]
             cur_idx = 0
             cur_tl = ""
             prev_th = 0
@@ -560,8 +562,8 @@ class CheckinEngine(QObject):
                 "is_member": (self._test_seq % 2 == 0),
                 "rank_in_session": max(1, len(self._recent_events) + 1),
                 "total_checkins": tot,
-                "streak": 2 + (self._test_seq % 3),
-                "max_streak": 5,
+                "streak": min(tot, 2 + (self._test_seq % 6)),
+                "max_streak": min(tot, 8),
                 "title_badge": cur_tl or str(ms_list[0].get("title") or "初訪旅人"),
                 "milestone_unlocked": False,
                 "milestone_threshold": 0,
@@ -702,12 +704,16 @@ class OBSCheckinOverlayWindow(QWidget):
             return
         is_ms = bool(self._active_event.get("milestone_unlocked"))
         hold_sec = max(2.0, min(15.0, float(cfg.get("display_sec", 4.5) or 4.5)))
+        tier = max(1, min(5, int(self._active_event.get("milestone_tier", 1) or 1)))
         if is_ms:
-            tier = max(1, min(5, int(self._active_event.get("milestone_tier", 2) or 2)))
             in_sec, out_sec = 0.42, 0.42
             hold_sec += float(MILESTONE_TIER_SPECS[tier]["hold_bonus"])
         else:
             in_sec, out_sec = 0.35, 0.38
+            if tier == 4:
+                hold_sec += 0.4
+            elif tier >= 5:
+                hold_sec += 0.8
         total_sec = in_sec + hold_sec + out_sec
         if (now - self._active_started_mono) >= total_sec:
             self._active_event = None
@@ -758,7 +764,8 @@ class OBSCheckinOverlayWindow(QWidget):
             return
 
         in_dur = 0.35
-        hold_dur = max(2.0, min(15.0, float(cfg.get("display_sec", 4.5) or 4.5)))
+        tier = max(1, min(5, int(ev.get("milestone_tier", 1) or 1)))
+        hold_dur = max(2.0, min(15.0, float(cfg.get("display_sec", 4.5) or 4.5))) + (0.4 if tier == 4 else (0.8 if tier >= 5 else 0.0))
         out_dur = 0.38
 
         if elapsed < in_dur:
@@ -779,130 +786,14 @@ class OBSCheckinOverlayWindow(QWidget):
         p.setOpacity(max(0.0, min(1.0, alpha)))
         p.translate(0.0, offset_y)
 
-        # 一般簽到卡置中於透明畫布，維持精巧俐落比例
+        # 一般簽到卡置中於透明畫布，依觀眾所屬里程碑階級呈現 5 階差異化視覺特效
         cfg_w = max(320, min(w - 16, int(cfg.get("width", 440) or 440)))
-        card_h = 114.0
+        card_h = 118.0
         card_x = (w - cfg_w) * 0.5
         card_y = (h - card_h) * 0.5
         card_rect = QRectF(card_x, card_y, cfg_w, card_h)
-        bg_alpha = int(round(max(10, min(100, int(cfg.get("bg_opacity", 94) or 94))) * 2.55))
-        bd_col = str(cfg.get("border_color") or "#c2bfba")
-        ac_col = str(cfg.get("accent_color") or "#1c1d20")
-        bw = max(0.0, float(cfg.get("border_width", 1) or 1))
-        cr = max(0.0, float(cfg.get("corner_radius", 0) or 0))
-
-        draw_jp_card_frame(
-            p,
-            card_rect,
-            frame_style=str(cfg.get("frame_style") or "ed_gallery"),
-            bg_color=str(cfg.get("bg_color") or "#f2f1ef"),
-            bg_alpha=bg_alpha,
-            border_color=bd_col,
-            border_width=bw,
-            corner_radius=cr,
-            accent_color=ac_col,
-            title_tag="CHECK-IN",
-            compact=True,
-        )
-
-        font_fam = str(cfg.get("font_family") or "源樣明體月 SB")
-        base_pt = max(11, min(24, int(cfg.get("font_size", 15) or 15)))
-        ink = QColor(str(cfg.get("text_color") or "#18181b"))
-        muted = QColor(str(cfg.get("muted_color") or "#7a7772"))
-        acc = QColor(ac_col)
-
-        # 左側圓形頭像（無頭像時顯示優雅首字圓徽）
-        av_size = 50.0
-        av_x = card_rect.x() + 18.0
-        av_y = card_rect.y() + (card_rect.height() - av_size) * 0.5 + 4.0
-        av_rect = QRectF(av_x, av_y, av_size, av_size)
         av_pix = _CHECKIN_AVATAR_CACHE.get(str(ev.get("avatar_url") or ""))
-        p.save()
-        clip_path = QPainterPath()
-        clip_path.addEllipse(av_rect)
-        p.setClipPath(clip_path)
-        if av_pix is not None and not av_pix.isNull():
-            p.drawPixmap(av_rect.toRect(), av_pix)
-        else:
-            p.setBrush(acc)
-            p.setPen(Qt.NoPen)
-            p.drawEllipse(av_rect)
-            initial = (str(ev.get("display_name") or "★").strip()[:1] or "★").upper()
-            p.setPen(QColor("#ffffff") if acc.lightness() < 150 else QColor("#18181b"))
-            p.setFont(self._make_font(font_fam, max(13, base_pt + 2), bold=True))
-            p.drawText(av_rect, Qt.AlignCenter, initial)
-        p.restore()
-        p.setPen(QPen(QColor(bd_col), 1.2))
-        p.setBrush(Qt.NoBrush)
-        p.drawEllipse(av_rect)
-
-        # 右側主資訊排版
-        tx = av_x + av_size + 14.0
-        tw = max(120.0, card_rect.right() - tx - 16.0)
-        name_txt = str(ev.get("display_name") or "觀眾")
-        badge_txt = str(ev.get("title_badge") or "").strip()
-
-        f_name = self._make_font(font_fam, base_pt, bold=True)
-        p.setFont(f_name)
-        fm_name = QFontMetrics(f_name)
-
-        badge_w = 0.0
-        f_badge = self._make_font(font_fam, max(9, base_pt - 4), bold=True)
-        if badge_txt:
-            fm_b = QFontMetrics(f_badge)
-            badge_w = fm_b.horizontalAdvance(badge_txt) + 16.0
-
-        avail_name_w = max(80.0, tw - (badge_w + 8.0 if badge_w > 0 else 0.0))
-        elided_name = fm_name.elidedText(name_txt, Qt.ElideRight, int(avail_name_w))
-        top_y = card_rect.y() + 26.0
-        p.setPen(ink)
-        p.drawText(QRectF(tx, top_y, avail_name_w, 28.0), Qt.AlignLeft | Qt.AlignVCenter, elided_name)
-
-        if badge_txt:
-            bx = tx + min(avail_name_w, fm_name.horizontalAdvance(elided_name)) + 8.0
-            bx = min(bx, card_rect.right() - badge_w - 14.0)
-            b_rect = QRectF(bx, top_y + 4.0, badge_w, 20.0)
-            b_bg = QColor(ac_col)
-            b_bg.setAlpha(34)
-            p.setBrush(b_bg)
-            p.setPen(QPen(QColor(bd_col), 1.0))
-            p.drawRect(b_rect)
-            p.setFont(f_badge)
-            p.setPen(ink)
-            p.drawText(b_rect, Qt.AlignCenter, badge_txt)
-
-        rank_n = int(ev.get("rank_in_session", 1) or 1)
-        tot_n = int(ev.get("total_checkins", 1) or 1)
-        st_n = int(ev.get("streak", 1) or 1)
-        stats_txt = f"第 {rank_n} 位簽到  ·  累積 {tot_n} 場  ·  連續 {st_n} 場"
-        f_sub = self._make_font(font_fam, max(10, base_pt - 3), bold=False)
-        p.setFont(f_sub)
-        p.setPen(muted)
-        p.drawText(QRectF(tx, top_y + 29.0, tw, 20.0), Qt.AlignLeft | Qt.AlignVCenter, stats_txt)
-
-        # 底部下一階里程碑漸進進度條（3px 極簡細條）
-        next_th = int(ev.get("next_threshold", 0) or 0)
-        prev_th = int(ev.get("prev_threshold", 0) or 0)
-        next_tl = str(ev.get("next_title") or "").strip()
-        bar_y = card_rect.bottom() - 16.0
-        if next_th > 0 and next_tl:
-            span = max(1, next_th - prev_th)
-            ratio = max(0.06, min(1.0, (tot_n - prev_th) / float(span)))
-            f_tiny = self._make_font(font_fam, max(8, base_pt - 6), bold=False)
-            p.setFont(f_tiny)
-            p.setPen(muted)
-            prog_lbl = f"下一稱號 {next_tl} ({tot_n}/{next_th})"
-            lbl_w = min(tw * 0.56, QFontMetrics(f_tiny).horizontalAdvance(prog_lbl) + 6.0)
-            p.drawText(QRectF(tx, bar_y - 6.0, lbl_w, 14.0), Qt.AlignLeft | Qt.AlignVCenter, prog_lbl)
-            tr_x = tx + lbl_w + 6.0
-            tr_w = max(40.0, card_rect.right() - 16.0 - tr_x)
-            p.setPen(Qt.NoPen)
-            tr_bg = QColor(bd_col)
-            tr_bg.setAlpha(70)
-            p.setBrush(tr_bg)
-            p.drawRoundedRect(QRectF(tr_x, bar_y, tr_w, 3.0), 1.5, 1.5)
-            p.setBrush(acc)
-            p.drawRoundedRect(QRectF(tr_x, bar_y, tr_w * ratio, 3.0), 1.5, 1.5)
+        _draw_tiered_regular_checkin_card(p, card_rect, cfg, ev, elapsed=elapsed, av_pix=av_pix)
         p.restore()
 
     def _paint_milestone_toast(self, p: QPainter, cfg: dict, ev: dict, now: float, elapsed: float) -> None:
@@ -998,18 +889,23 @@ class OBSCheckinOverlayWindow(QWidget):
         f_row = self._make_font(font_fam, max(10, base_pt - 2), bold=True)
         f_meta = self._make_font(font_fam, max(9, base_pt - 4), bold=False)
         fm_row = QFontMetrics(f_row)
+        is_dark_board = QColor(str(cfg.get("bg_color") or "#f2f1ef")).lightness() < 128
         for item in recent:
             rk = int(item.get("rank_in_session", 1) or 1)
             nm = str(item.get("display_name") or "觀眾")
             tot = int(item.get("total_checkins", 1) or 1)
             st = int(item.get("streak", 1) or 1)
             tl = str(item.get("title_badge") or "").strip()
+            t_lvl = max(1, min(5, int(item.get("milestone_tier", 1) or 1)))
+            t_base, _t_hi, t_sp = resolve_tier_colors(t_lvl, ms_col)
+            row_tier_col = t_base if is_dark_board else QColor(t_sp["light_ink"])
 
             p.setFont(f_meta)
-            p.setPen(QColor(ms_col if item.get("milestone_unlocked") else ac_col))
+            p.setPen(row_tier_col if t_lvl >= 2 else QColor(ac_col))
             p.drawText(QRectF(card_rect.x() + 18, y, 36, row_h), Qt.AlignLeft | Qt.AlignVCenter, f"#{rk:02d}")
 
-            right_txt = f"累{tot} · 連{st}" + (f" · {tl}" if tl else "")
+            star_p = "◆ " if t_lvl >= 3 else ""
+            right_txt = f"累{tot} · 連{st}" + (f" · {star_p}{tl}" if tl else "")
             p.setFont(f_meta)
             rw = QFontMetrics(f_meta).horizontalAdvance(right_txt) + 10.0
             name_w = max(70.0, card_rect.width() - 36.0 - 40.0 - rw)
@@ -1022,7 +918,7 @@ class OBSCheckinOverlayWindow(QWidget):
             )
 
             p.setFont(f_meta)
-            p.setPen(muted)
+            p.setPen(row_tier_col if t_lvl >= 3 else muted)
             p.drawText(
                 QRectF(card_rect.right() - 18.0 - rw, y, rw, row_h),
                 Qt.AlignRight | Qt.AlignVCenter,
@@ -1090,6 +986,256 @@ class OBSCheckinOverlayWindow(QWidget):
         if self.main_app and hasattr(self.main_app, "on_checkin_obs_closed"):
             self.main_app.on_checkin_obs_closed()
         super().closeEvent(event)
+
+
+def _draw_tiered_regular_checkin_card(
+    p: QPainter,
+    card_rect: QRectF,
+    cfg: dict,
+    ev: dict,
+    elapsed: float = 0.5,
+    av_pix: Optional[QPixmap] = None,
+) -> None:
+    """
+    共用 5 階差異化「一般簽到卡」繪製器（保留使用者選擇的主題框架，同時讓不同里程碑觀眾每次簽到都有專屬階級待遇）：
+    - Tier 1 (啟程): 素雅主題原框
+    - Tier 2 (熟絡): 左側青瓷細飾條 ＋ 階級頭像環 ＋ 青瓷稱號框與進度條
+    - Tier 3 (陪伴): 左側暮藍漸層條 ＋ 柔和頭像微光 ＋ 進場斜光掃過 ＋ 鑽石徽記稱號
+    - Tier 4 (榮耀): 左側香檳流金條 ＋ 上下內層金線 ＋ 頂部流光軌 ＋ 流金頭像環
+    - Tier 5 (典藏): 左側玫瑰金流光條 ＋ 四隅典藏角標 ＋ 頭像雙重星環 ＋ 右上 TIER V 典藏標記
+    """
+    tier = max(1, min(5, int(ev.get("milestone_tier", 1) or 1)))
+    bg_hex = str(cfg.get("bg_color") or "#f2f1ef")
+    bg_alpha = int(round(max(10, min(100, int(cfg.get("bg_opacity", 94) or 94))) * 2.55))
+    bd_col = str(cfg.get("border_color") or "#c2bfba")
+    ac_col = str(cfg.get("accent_color") or "#1c1d20")
+    ms_col = str(cfg.get("milestone_color") or "#cfa968")
+    bw = max(0.0, float(cfg.get("border_width", 1) or 1))
+    cr = max(0.0, float(cfg.get("corner_radius", 0) or 0))
+
+    is_dark_card = QColor(bg_hex).lightness() < 128
+    base_col, hi_col, spec = resolve_tier_colors(tier, ms_col)
+    tier_ink = base_col if is_dark_card else QColor(spec["light_ink"])
+    tier_glow = hi_col if is_dark_card else base_col
+
+    draw_jp_card_frame(
+        p,
+        card_rect,
+        frame_style=str(cfg.get("frame_style") or "ed_gallery"),
+        bg_color=bg_hex,
+        bg_alpha=bg_alpha,
+        border_color=tier_glow.name() if tier >= 4 else bd_col,
+        border_width=bw,
+        corner_radius=cr,
+        accent_color=tier_ink.name() if tier >= 2 else ac_col,
+        title_tag="CHECK-IN",
+        compact=True,
+    )
+
+    clip_card = QPainterPath()
+    if cr > 0.1:
+        clip_card.addRoundedRect(card_rect, cr, cr)
+    else:
+        clip_card.addRect(card_rect)
+
+    # Tier 2+: 左側階級漸層飾條 ＋ Tier 3+: 柔和進場掃光
+    if tier >= 2:
+        p.save()
+        p.setClipPath(clip_card)
+        bar_w = 2.4 + (tier - 2) * 0.55
+        bar_g = QLinearGradient(card_rect.topLeft(), card_rect.bottomLeft())
+        bar_g.setColorAt(0.0, tier_glow)
+        bar_g.setColorAt(1.0, tier_ink)
+        p.setPen(Qt.NoPen)
+        p.setBrush(bar_g)
+        p.drawRect(QRectF(card_rect.x(), card_rect.y(), bar_w, card_rect.height()))
+
+        # Tier 3+: 進場斜向絲光掃過（優雅不刺眼）
+        if tier >= 3:
+            sheen_cycle = (elapsed % 3.6) / 3.6
+            if sheen_cycle < 0.34:
+                sp = sheen_cycle / 0.34
+                sx = card_rect.x() - 60.0 + (card_rect.width() + 120.0) * sp
+                sheen = QLinearGradient(sx - 40, card_rect.top(), sx + 40, card_rect.bottom())
+                s_alpha = (18 + (tier - 3) * 9) if is_dark_card else (22 + (tier - 3) * 10)
+                sheen.setColorAt(0.0, QColor(tier_glow.red(), tier_glow.green(), tier_glow.blue(), 0))
+                sheen.setColorAt(0.5, QColor(tier_glow.red(), tier_glow.green(), tier_glow.blue(), s_alpha))
+                sheen.setColorAt(1.0, QColor(tier_glow.red(), tier_glow.green(), tier_glow.blue(), 0))
+                p.fillRect(card_rect, sheen)
+        p.restore()
+
+    # Tier 4+: 精緻內框細線 ＋ 進場頂部微光軌
+    if tier >= 4:
+        inner_r = card_rect.adjusted(4.0, 4.0, -4.0, -4.0)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(tier_ink.red(), tier_ink.green(), tier_ink.blue(), 65 if not is_dark_card else 95), 0.75))
+        if cr > 2.0:
+            p.drawRoundedRect(inner_r, max(1.0, cr - 2.0), max(1.0, cr - 2.0))
+        else:
+            p.drawRect(inner_r)
+
+        if 0.0 < elapsed < 0.75:
+            gt = elapsed / 0.75
+            gx = card_rect.x() + card_rect.width() * gt
+            gl = QLinearGradient(gx - 65, card_rect.y(), gx + 10, card_rect.y())
+            gl.setColorAt(0.0, QColor(tier_glow.red(), tier_glow.green(), tier_glow.blue(), 0))
+            gl.setColorAt(0.85, QColor(tier_glow.red(), tier_glow.green(), tier_glow.blue(), int(200 * (1.0 - gt * 0.4))))
+            gl.setColorAt(1.0, QColor(tier_glow.red(), tier_glow.green(), tier_glow.blue(), 0))
+            p.setPen(QPen(gl, 1.5))
+            p.drawLine(
+                QPointF(max(card_rect.x(), gx - 65), card_rect.y()),
+                QPointF(min(card_rect.right(), gx + 10), card_rect.y()),
+            )
+
+    # Tier 5: 四隅典藏細角標
+    if tier >= 5:
+        tk = 10.0
+        p.setPen(QPen(tier_ink if not is_dark_card else tier_glow, 1.3))
+        x0, y0, x1, y1 = card_rect.left() + 6.0, card_rect.top() + 6.0, card_rect.right() - 6.0, card_rect.bottom() - 6.0
+        for cx_c, cy_c, dx, dy in (
+            (x0, y0, tk, tk),
+            (x1, y0, -tk, tk),
+            (x0, y1, tk, -tk),
+            (x1, y1, -tk, -tk),
+        ):
+            p.drawLine(QPointF(cx_c, cy_c), QPointF(cx_c + dx, cy_c))
+            p.drawLine(QPointF(cx_c, cy_c), QPointF(cx_c, cy_c + dy))
+
+    font_fam = str(cfg.get("font_family") or "源樣明體月 SB")
+    base_pt = max(11, min(22, int(cfg.get("font_size", 15) or 15)))
+    ink = QColor(str(cfg.get("text_color") or "#18181b"))
+    muted = QColor(str(cfg.get("muted_color") or "#7a7772"))
+    acc = tier_ink if tier >= 2 else QColor(ac_col)
+
+    def _mkf(pt: int, bold: bool = False) -> QFont:
+        f = QFont(font_fam, max(8, int(pt)))
+        f.setBold(bold)
+        return f
+
+    # 左側圓形頭像（Tier 3+ 柔和微光；Tier 5 雙重星環）
+    av_size = 50.0
+    av_x = card_rect.x() + 19.0
+    av_y = card_rect.y() + (card_rect.height() - av_size) * 0.5 + 2.0
+    av_rect = QRectF(av_x, av_y, av_size, av_size)
+    av_cx, av_cy = av_rect.center().x(), av_rect.center().y()
+
+    if tier >= 3:
+        av_glow = QRadialGradient(QPointF(av_cx, av_cy), av_size * 0.72)
+        g_alpha = (26 + (tier - 3) * 16) if is_dark_card else (32 + (tier - 3) * 14)
+        av_glow.setColorAt(0.0, QColor(tier_glow.red(), tier_glow.green(), tier_glow.blue(), g_alpha))
+        av_glow.setColorAt(1.0, QColor(0, 0, 0, 0))
+        p.setPen(Qt.NoPen)
+        p.setBrush(av_glow)
+        p.drawEllipse(QPointF(av_cx, av_cy), av_size * 0.72, av_size * 0.72)
+
+    p.save()
+    clip_path = QPainterPath()
+    clip_path.addEllipse(av_rect)
+    p.setClipPath(clip_path)
+    if av_pix is not None and not av_pix.isNull():
+        p.drawPixmap(av_rect.toRect(), av_pix)
+    else:
+        p.setBrush(acc)
+        p.setPen(Qt.NoPen)
+        p.drawEllipse(av_rect)
+        initial = (str(ev.get("display_name") or "★").strip()[:1] or "★").upper()
+        p.setPen(QColor("#ffffff") if acc.lightness() < 150 else QColor("#18181b"))
+        p.setFont(_mkf(max(13, base_pt + 2), bold=True))
+        p.drawText(av_rect, Qt.AlignCenter, initial)
+    p.restore()
+
+    ring_col = tier_ink if tier >= 2 else QColor(bd_col)
+    ring_w = 1.2 if tier <= 2 else (1.5 if tier <= 4 else 1.8)
+    p.setPen(QPen(ring_col, ring_w))
+    p.setBrush(Qt.NoBrush)
+    p.drawEllipse(av_rect)
+
+    if tier >= 5:
+        p.setPen(QPen(QColor(ring_col.red(), ring_col.green(), ring_col.blue(), 115), 0.8))
+        p.drawEllipse(av_rect.adjusted(-3.2, -3.2, 3.2, 3.2))
+
+    # Tier 5 右上角細微 TIER V 典藏小標
+    if tier >= 5:
+        p.setFont(_mkf(max(7, base_pt - 7), bold=True))
+        p.setPen(QColor(tier_ink.red(), tier_ink.green(), tier_ink.blue(), 190))
+        p.drawText(QRectF(card_rect.right() - 88.0, card_rect.top() + 8.0, 72.0, 14.0), Qt.AlignRight | Qt.AlignVCenter, "◆ TIER V")
+
+    # 右側主資訊排版
+    tx = av_x + av_size + 14.0
+    tw = max(120.0, card_rect.right() - tx - 16.0)
+    name_txt = str(ev.get("display_name") or "觀眾")
+    raw_badge = str(ev.get("title_badge") or "").strip()
+    badge_txt = (f"◆ {raw_badge}" if tier >= 3 else (f"· {raw_badge}" if tier == 2 else raw_badge)) if raw_badge else ""
+
+    f_name = _mkf(base_pt, bold=True)
+    p.setFont(f_name)
+    fm_name = QFontMetrics(f_name)
+
+    badge_w = 0.0
+    f_badge = _mkf(max(9, base_pt - 4), bold=True)
+    if badge_txt:
+        fm_b = QFontMetrics(f_badge)
+        badge_w = min(tw * 0.46, fm_b.horizontalAdvance(badge_txt) + 16.0)
+
+    avail_name_w = max(80.0, tw - (badge_w + 8.0 if badge_w > 0 else 0.0))
+    elided_name = fm_name.elidedText(name_txt, Qt.ElideRight, int(avail_name_w))
+    top_y = card_rect.y() + 24.0
+    p.setPen(ink)
+    p.drawText(QRectF(tx, top_y, avail_name_w, 26.0), Qt.AlignLeft | Qt.AlignVCenter, elided_name)
+
+    if badge_txt:
+        bx = tx + min(avail_name_w, fm_name.horizontalAdvance(elided_name)) + 8.0
+        bx = min(bx, card_rect.right() - badge_w - 14.0)
+        b_rect = QRectF(bx, top_y + 3.0, badge_w, 20.0)
+        b_bg = QColor(tier_ink if tier >= 2 else QColor(ac_col))
+        b_bg.setAlpha(26 if tier <= 2 else (34 if tier <= 4 else 44))
+        p.setBrush(b_bg)
+        b_bd = tier_ink if tier >= 2 else QColor(bd_col)
+        p.setPen(QPen(QColor(b_bd.red(), b_bd.green(), b_bd.blue(), 170 if tier >= 2 else 210), 1.0))
+        if tier >= 3:
+            p.drawRoundedRect(b_rect, 2.5, 2.5)
+        else:
+            p.drawRect(b_rect)
+        p.setFont(f_badge)
+        p.setPen(tier_ink if tier >= 2 else ink)
+        p.drawText(b_rect, Qt.AlignCenter, QFontMetrics(f_badge).elidedText(badge_txt, Qt.ElideRight, int(badge_w - 8)))
+
+    rank_n = int(ev.get("rank_in_session", 1) or 1)
+    tot_n = int(ev.get("total_checkins", 1) or 1)
+    st_n = int(ev.get("streak", 1) or 1)
+    stats_txt = f"第 {rank_n} 位簽到  ·  累積 {tot_n} 場  ·  連續 {st_n} 場"
+    f_sub = _mkf(max(10, base_pt - 3), bold=False)
+    p.setFont(f_sub)
+    p.setPen(muted)
+    p.drawText(QRectF(tx, top_y + 28.0, tw, 20.0), Qt.AlignLeft | Qt.AlignVCenter, stats_txt)
+
+    # 底部下一階里程碑漸進進度條（或滿階榮耀條）
+    next_th = int(ev.get("next_threshold", 0) or 0)
+    prev_th = int(ev.get("prev_threshold", 0) or 0)
+    next_tl = str(ev.get("next_title") or "").strip()
+    bar_y = card_rect.bottom() - 16.0
+    f_tiny = _mkf(max(8, base_pt - 6), bold=(tier >= 5))
+    p.setFont(f_tiny)
+    if next_th > 0 and next_tl:
+        span = max(1, next_th - prev_th)
+        ratio = max(0.06, min(1.0, (tot_n - prev_th) / float(span)))
+        p.setPen(muted)
+        prog_lbl = f"下一稱號 {next_tl} ({tot_n}/{next_th})"
+    else:
+        ratio = 1.0
+        p.setPen(tier_ink)
+        prog_lbl = "◆ 已達最高榮耀殿堂"
+    lbl_w = min(tw * 0.58, QFontMetrics(f_tiny).horizontalAdvance(prog_lbl) + 6.0)
+    p.drawText(QRectF(tx, bar_y - 6.0, lbl_w, 14.0), Qt.AlignLeft | Qt.AlignVCenter, prog_lbl)
+    tr_x = tx + lbl_w + 6.0
+    tr_w = max(40.0, card_rect.right() - 16.0 - tr_x)
+    p.setPen(Qt.NoPen)
+    tr_bg = QColor(bd_col)
+    tr_bg.setAlpha(72)
+    p.setBrush(tr_bg)
+    p.drawRoundedRect(QRectF(tr_x, bar_y, tr_w, 3.0), 1.5, 1.5)
+    p.setBrush(acc)
+    p.drawRoundedRect(QRectF(tr_x, bar_y, tr_w * ratio, 3.0), 1.5, 1.5)
 
 
 def _draw_progressive_milestone_card(
@@ -1452,73 +1598,33 @@ class CheckinStylePreviewWidget(QWidget):
             p.end()
             return
 
+        ms_list = sorted(
+            [m for m in (cfg.get("milestones") or DEFAULT_CHECKIN_MILESTONES) if isinstance(m, dict)],
+            key=lambda x: int(x.get("count", 0) or 0),
+        ) or list(DEFAULT_CHECKIN_MILESTONES)
+        t_idx = min(len(ms_list) - 1, max(0, int(round((self._preview_tier - 1) * (len(ms_list) - 1) / 4.0))))
+        pick = ms_list[t_idx]
+        nxt = ms_list[t_idx + 1] if t_idx + 1 < len(ms_list) else None
+        base_cnt = int(pick.get("count", 1) or 1)
+        nxt_cnt = int(nxt.get("count", 0)) if nxt else 0
+        mid_cnt = base_cnt + max(1, (nxt_cnt - base_cnt) // 2) if nxt_cnt > base_cnt else base_cnt + 12
+        ev = {
+            "display_name": "測試觀眾 A",
+            "title_badge": str(pick.get("title") or "忠實聽眾"),
+            "total_checkins": mid_cnt,
+            "rank_in_session": 1,
+            "streak": min(mid_cnt, 6),
+            "milestone_tier": self._preview_tier,
+            "milestone_level": t_idx + 1,
+            "milestone_total": len(ms_list),
+            "prev_threshold": base_cnt,
+            "next_threshold": nxt_cnt,
+            "next_title": str(nxt.get("title") or "") if nxt else "",
+        }
         cw = min(w - 36.0, max(320.0, float(cfg.get("width", 440) or 440)))
         ch = 118.0
         card_rect = QRectF((w - cw) * 0.5, (h - ch) * 0.5, cw, ch)
-        draw_jp_card_frame(
-            p,
-            card_rect,
-            frame_style=str(cfg.get("frame_style") or "ed_gallery"),
-            bg_color=str(cfg.get("bg_color") or "#f2f1ef"),
-            bg_alpha=bg_alpha,
-            border_color=bd_col,
-            border_width=bw,
-            corner_radius=cr,
-            accent_color=ac_col,
-            title_tag="CHECK-IN",
-            compact=True,
-        )
-        av_size = 48.0
-        av_rect = QRectF(card_rect.x() + 18.0, card_rect.y() + (card_rect.height() - av_size) * 0.5 + 2.0, av_size, av_size)
-        p.setBrush(acc)
-        p.setPen(QPen(QColor(bd_col), 1.2))
-        p.drawEllipse(av_rect)
-        p.setPen(QColor("#ffffff") if acc.lightness() < 150 else QColor("#18181b"))
-        p.setFont(self._mk_font(font_fam, max(13, base_pt + 1), bold=True))
-        p.drawText(av_rect, Qt.AlignCenter, "A")
-
-        tx = av_rect.right() + 14.0
-        tw = max(120.0, card_rect.right() - tx - 16.0)
-        top_y = card_rect.y() + 24.0
-        f_name = self._mk_font(font_fam, base_pt, bold=True)
-        p.setFont(f_name)
-        p.setPen(ink)
-        p.drawText(QRectF(tx, top_y, tw * 0.58, 26.0), Qt.AlignLeft | Qt.AlignVCenter, "測試觀眾 A")
-
-        f_badge = self._mk_font(font_fam, max(9, base_pt - 4), bold=True)
-        badge_txt = "忠實聽眾"
-        badge_w = QFontMetrics(f_badge).horizontalAdvance(badge_txt) + 16.0
-        bx = min(tx + QFontMetrics(f_name).horizontalAdvance("測試觀眾 A") + 8.0, card_rect.right() - badge_w - 14.0)
-        b_rect = QRectF(bx, top_y + 3.0, badge_w, 20.0)
-        b_bg = QColor(ac_col)
-        b_bg.setAlpha(34)
-        p.setBrush(b_bg)
-        p.setPen(QPen(QColor(bd_col), 1.0))
-        p.drawRect(b_rect)
-        p.setFont(f_badge)
-        p.setPen(ink)
-        p.drawText(b_rect, Qt.AlignCenter, badge_txt)
-
-        p.setFont(self._mk_font(font_fam, max(10, base_pt - 3), bold=False))
-        p.setPen(muted)
-        p.drawText(QRectF(tx, top_y + 28.0, tw, 20.0), Qt.AlignLeft | Qt.AlignVCenter, "第 1 位簽到  ·  累積 14 場  ·  連續 5 場")
-
-        bar_y = card_rect.bottom() - 16.0
-        f_tiny = self._mk_font(font_fam, max(8, base_pt - 6), bold=False)
-        p.setFont(f_tiny)
-        p.setPen(muted)
-        prog_lbl = "下一稱號 常駐夥伴 (14/20)"
-        lbl_w = min(tw * 0.58, QFontMetrics(f_tiny).horizontalAdvance(prog_lbl) + 6.0)
-        p.drawText(QRectF(tx, bar_y - 6.0, lbl_w, 14.0), Qt.AlignLeft | Qt.AlignVCenter, prog_lbl)
-        tr_x = tx + lbl_w + 6.0
-        tr_w = max(40.0, card_rect.right() - 16.0 - tr_x)
-        p.setPen(Qt.NoPen)
-        tr_bg = QColor(bd_col)
-        tr_bg.setAlpha(70)
-        p.setBrush(tr_bg)
-        p.drawRoundedRect(QRectF(tr_x, bar_y, tr_w, 3.0), 1.5, 1.5)
-        p.setBrush(acc)
-        p.drawRoundedRect(QRectF(tr_x, bar_y, tr_w * 0.40, 3.0), 1.5, 1.5)
+        _draw_tiered_regular_checkin_card(p, card_rect, cfg, ev, elapsed=0.45, av_pix=None)
         p.end()
 
 
@@ -2147,8 +2253,9 @@ class CheckinManagerDialog(QDialog):
             self.style_preview.set_preview_kind(kind)
             self.style_preview.update()
         if hasattr(self, "_tier_bar_widget"):
-            self._tier_bar_widget.setVisible(kind == "milestone")
-            if kind == "milestone":
+            show_tiers = kind in ("toast", "milestone")
+            self._tier_bar_widget.setVisible(show_tiers)
+            if show_tiers:
                 self._set_preview_tier(getattr(self.style_preview, "_preview_tier", 4))
         for k, btn in getattr(self, "_prev_mode_btns", {}).items():
             if k == kind:
