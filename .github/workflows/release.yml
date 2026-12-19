@@ -1,0 +1,110 @@
+name: Build & Release YTSC Studio
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.1; leave blank to read APP_VERSION from config.py)'
+        required: false
+        default: ''
+      notes:
+        description: 'Optional release notes'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install dependencies & PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller imageio-ffmpeg
+
+      - name: Resolve release tag
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = "${{ github.event.inputs.tag }}"
+          if (-not $tag -and "${{ github.ref_type }}" -eq "tag") {
+            $tag = "${{ github.ref_name }}"
+          }
+          if (-not $tag) {
+            $m = Select-String -Path ".\config.py" -Pattern 'APP_VERSION\s*=\s*"([^"]+)"' | Select-Object -First 1
+            $tag = "v" + $m.Matches[0].Groups[1].Value
+          }
+          $zipName = "YTSC-Studio-$tag.zip"
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "zip_name=$zipName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Resolved TAG=$tag ZIP=$zipName"
+
+      - name: Build fixed YTSC Studio.exe with PyInstaller
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean "YTSC Studio.spec"
+
+      - name: Bundle portable ffmpeg.exe into dist\YTSC Studio\bin
+        shell: pwsh
+        run: |
+          $ffPath = python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())"
+          $binDir = "dist\YTSC Studio\bin"
+          New-Item -ItemType Directory -Force -Path $binDir | Out-Null
+          Copy-Item -Force $ffPath (Join-Path $binDir "ffmpeg.exe")
+          Get-Item (Join-Path $binDir "ffmpeg.exe") | Select-Object Name, Length
+
+      - name: Package YTSC-Studio ZIP
+        shell: pwsh
+        run: |
+          $src = (Resolve-Path "dist\YTSC Studio").Path
+          $dst = Join-Path (Resolve-Path "dist").Path "${{ steps.meta.outputs.zip_name }}"
+          if (Test-Path $dst) { Remove-Item -Force $dst }
+          python -c "import os, zipfile; src=r'$src'; dst=r'$dst'; zf=zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED, compresslevel=6); [zf.write(os.path.join(r,f), os.path.relpath(os.path.join(r,f), os.path.dirname(src))) for r,_,fs in os.walk(src) for f in fs]; zf.close(); print('ZIP_MB=', round(os.path.getsize(dst)/1048576, 1))"
+
+      - name: Publish GitHub Release & upload ZIP (cloud high-speed)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $zipPath = "dist\${{ steps.meta.outputs.zip_name }}"
+          $customNotes = @"
+${{ github.event.inputs.notes }}
+"@.Trim()
+          if (-not $customNotes) {
+            $customNotes = @"
+## YTSC Studio $tag
+
+### 重點與更新說明
+- 固定執行檔名稱 `YTSC Studio.exe`，OBS 視窗擷取無需重新設定。
+- 已內附可攜式 `ffmpeg.exe` 與繁體字體，解壓縮即可使用。
+- 舊版使用者點軟體左下角「**檢查更新 / 發現新版**」即可自動備份並 100% 保留個人設定、觀眾資料與歌庫一鍵更新。
+"@
+          }
+          $notesFile = Join-Path $env:RUNNER_TEMP "release_notes.md"
+          Set-Content -Path $notesFile -Value $customNotes -Encoding UTF8
+
+          $ErrorActionPreference = "Continue"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release edit $tag --title "YTSC Studio $tag" --notes-file $notesFile --draft=false --latest
+            gh release upload $tag $zipPath --clobber
+          } else {
+            gh release create $tag $zipPath --title "YTSC Studio $tag" --notes-file $notesFile --latest
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
