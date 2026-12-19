@@ -70,6 +70,15 @@ _BOTANICAL_PALETTE = [
     "#c9ae6d",  # 香檳金
 ]
 
+SPRITE_MOTION_OPTIONS: List[Tuple[str, str]] = [
+    ("default", "預設搖擺"),
+    ("walk", "地面左右走動"),
+    ("hop", "地面蹦跳跑動"),
+    ("run", "地面快跑衝刺"),
+    ("float", "空中飄浮漫遊"),
+    ("still", "原地靜止"),
+]
+
 
 def get_terrarium_cfg(main_app) -> dict:
     prof = (
@@ -96,6 +105,14 @@ def get_terrarium_cfg(main_app) -> dict:
         "custom_flower_paths": [],
         "custom_lantern_paths": [],
         "custom_crane_paths": [],
+        "custom_sprout_scale": 100,
+        "custom_flower_scale": 100,
+        "custom_lantern_scale": 100,
+        "custom_crane_scale": 100,
+        "custom_sprout_motion": "default",
+        "custom_flower_motion": "default",
+        "custom_lantern_motion": "default",
+        "custom_crane_motion": "default",
         "custom_bg_path": "",
         "obs_width": 720,
         "obs_height": 340,
@@ -178,6 +195,12 @@ class TerrariumEngine(QObject):
             "born_mono": now,
             "petals": random.choice([5, 6, 7]),
             "sprite_idx": random.randint(0, 9999),
+            "walk_dir": random.choice([-1.0, 1.0]),
+            "walk_speed": random.uniform(0.055, 0.095),
+            "float_y": random.uniform(0.24, 0.56),
+            "pause_until": 0.0,
+            "next_idle_mono": now + random.uniform(2.5, 6.5),
+            "last_step_mono": now,
         }
         self.specimens.append(item)
         if len(self.specimens) > max_n:
@@ -282,6 +305,222 @@ def _pick_custom_sprite(sp: dict, custom_assets: Optional[dict]) -> Optional[QPi
         return None
     idx = int(sp.get("sprite_idx", 0) or 0) % len(valid)
     return _load_terrarium_pixmap(valid[idx])
+
+
+def _get_slot_scale_and_motion(kind: str, custom_assets: Optional[dict]) -> Tuple[float, str]:
+    if not isinstance(custom_assets, dict):
+        return 1.4, "default"
+    global_sc = max(0.5, min(2.5, float(custom_assets.get("custom_sprite_scale", 140) or 140) / 100.0))
+    slot_sc = max(0.4, min(3.0, float(custom_assets.get(f"custom_{kind}_scale", 100) or 100) / 100.0))
+    motion = str(custom_assets.get(f"custom_{kind}_motion", "default") or "default").strip()
+    if motion not in ("default", "walk", "hop", "run", "float", "still"):
+        motion = "default"
+    return max(0.35, min(4.0, global_sc * slot_sc)), motion
+
+
+def _step_specimen_motion(sp: dict, motion: str, now: float, is_exhibition: bool) -> Tuple[float, float, bool]:
+    """
+    更新小人物／貼圖在生態瓶中的水平移動與自然停頓，回傳 (rx, facing_dir, is_paused)。
+    """
+    if "walk_dir" not in sp:
+        sp["walk_dir"] = random.choice([-1.0, 1.0])
+    if "walk_speed" not in sp:
+        sp["walk_speed"] = random.uniform(0.055, 0.095)
+    if "pause_until" not in sp:
+        sp["pause_until"] = 0.0
+    if "next_idle_mono" not in sp:
+        sp["next_idle_mono"] = now + random.uniform(2.5, 6.5)
+    if "last_step_mono" not in sp:
+        sp["last_step_mono"] = now
+
+    if is_exhibition or motion in ("default", "still"):
+        sp["last_step_mono"] = now
+        return float(sp.get("rx", 0.5)), float(sp.get("walk_dir", 1.0)), False
+
+    dt = max(0.0, min(0.06, now - float(sp.get("last_step_mono", now))))
+    sp["last_step_mono"] = now
+
+    if now < float(sp.get("pause_until", 0.0)):
+        return float(sp["rx"]), float(sp["walk_dir"]), True
+
+    # 偶爾自然停頓一下並隨機決定是否轉頭（讓小人物看起來更有生命力）
+    if motion in ("walk", "hop", "float") and now >= float(sp.get("next_idle_mono", now + 4.0)):
+        sp["pause_until"] = now + random.uniform(0.45, 1.35)
+        sp["next_idle_mono"] = now + random.uniform(3.2, 7.5)
+        if random.random() < 0.45:
+            sp["walk_dir"] = -float(sp["walk_dir"])
+        return float(sp["rx"]), float(sp["walk_dir"]), True
+
+    speed_mult = {"walk": 1.0, "hop": 1.38, "run": 2.35, "float": 0.78}.get(motion, 1.0)
+    v = float(sp["walk_speed"]) * speed_mult
+    new_rx = float(sp["rx"]) + float(sp["walk_dir"]) * v * dt
+
+    if new_rx <= 0.06:
+        new_rx = 0.06
+        sp["walk_dir"] = 1.0
+        sp["pause_until"] = now + (0.18 if motion == "run" else random.uniform(0.28, 0.65))
+    elif new_rx >= 0.94:
+        new_rx = 0.94
+        sp["walk_dir"] = -1.0
+        sp["pause_until"] = now + (0.18 if motion == "run" else random.uniform(0.28, 0.65))
+
+    sp["rx"] = new_rx
+    return new_rx, float(sp["walk_dir"]), False
+
+
+def _draw_custom_sprite_with_motion(
+    p: QPainter,
+    rect: QRectF,
+    soil_y: float,
+    sc: float,
+    sp: dict,
+    custom_pix: QPixmap,
+    now: float,
+    ease: float,
+    total_scale: float,
+    motion: str,
+    is_dark: bool,
+    is_exhibition: bool,
+) -> None:
+    """依指定活動方式（地面走動／蹦跳／快跑／空中飄浮／原地靜止／預設搖擺）繪製自訂透明貼圖。"""
+    w, h = rect.width(), rect.height()
+    kind = str(sp.get("kind") or "sprout")
+    aspect = float(custom_pix.width()) / max(1.0, float(custom_pix.height()))
+    base_h_unit = 44.0 * sc if kind in ("sprout", "flower") else 38.0 * sc
+    draw_h = min(h * 0.82, max(16.0 * sc, base_h_unit * total_scale) * max(0.35, ease))
+    draw_w = min(draw_h * aspect, draw_h * 2.1)
+
+    rx, facing, is_paused = _step_specimen_motion(sp, motion, now, is_exhibition)
+    x = rect.left() + w * rx
+    phase = float(sp.get("phase", 0.0))
+    spd = float(sp.get("speed", 1.4))
+
+    # 1. 地面活動模式：walk / hop / run / still(地面角色)
+    if motion in ("walk", "hop", "run"):
+        step_t = now * (8.5 if motion == "walk" else (6.4 if motion == "hop" else 14.5)) + phase
+        bounce_y = 0.0
+        tilt_deg = 0.0
+        sx, sy = 1.0, 1.0
+        if is_paused:
+            # 停下來時輕微呼吸伸縮
+            breath = math.sin(now * 3.2 + phase) * 0.025
+            sx, sy = 1.0 + breath, 1.0 - breath
+        elif motion == "walk":
+            bounce_y = abs(math.sin(step_t)) * (3.8 * sc)
+            tilt_deg = math.sin(step_t) * 5.8
+        elif motion == "hop":
+            s_val = abs(math.sin(step_t))
+            bounce_y = (s_val ** 0.85) * (17.0 * sc)
+            tilt_deg = math.cos(step_t) * 6.5
+            # 落地微壓扁、起跳微拉長
+            squash = (0.5 - s_val) * 0.10
+            sx, sy = 1.0 + squash, 1.0 - squash
+        elif motion == "run":
+            bounce_y = abs(math.sin(step_t)) * (6.2 * sc)
+            tilt_deg = 8.5 + math.sin(step_t) * 5.0
+            # 身後輕柔小塵土泡泡
+            p.save()
+            p.setPen(Qt.NoPen)
+            dust_c = QColor(235, 232, 224, 90) if is_dark else QColor(125, 132, 122, 72)
+            for di in range(2):
+                d_prog = ((now * 4.5 + phase + di * 0.48) % 1.0)
+                dx = x - facing * (draw_w * 0.34 + d_prog * 14.0 * sc)
+                dy = soil_y - (2.0 + d_prog * 7.0) * sc
+                dr = max(1.4, (4.0 - d_prog * 2.6) * sc)
+                dc = QColor(dust_c)
+                dc.setAlpha(int(dust_c.alpha() * (1.0 - d_prog)))
+                p.setBrush(dc)
+                p.drawEllipse(QPointF(dx, dy), dr, dr)
+            p.restore()
+
+        # 柔和落地陰影（跳高時陰影自然縮小變淡）
+        sh_scale = max(0.45, 1.0 - bounce_y / max(18.0, 28.0 * sc))
+        sh_c = QColor(0, 0, 0, int((52 if is_dark else 36) * sh_scale))
+        p.save()
+        p.setPen(Qt.NoPen)
+        p.setBrush(sh_c)
+        p.drawEllipse(QPointF(x, soil_y + 1.5 * sc), draw_w * 0.34 * sh_scale, max(2.0, 3.2 * sc * sh_scale))
+        p.restore()
+
+        p.save()
+        p.translate(x, soil_y + 2.0 * sc - bounce_y)
+        if facing < 0:
+            p.scale(-1.0, 1.0)
+        p.rotate(tilt_deg)
+        p.scale(sx, sy)
+        p.setOpacity(min(1.0, ease * 1.15))
+        p.drawPixmap(
+            QRectF(-draw_w * 0.5, -draw_h, draw_w, draw_h),
+            custom_pix,
+            QRectF(0, 0, custom_pix.width(), custom_pix.height()),
+        )
+        p.restore()
+        return
+
+    # 2. 空中飄浮漫遊模式：float
+    if motion == "float":
+        fy_ratio = float(sp.get("float_y", sp.get("ry", 0.38)))
+        if fy_ratio > 0.68:
+            fy_ratio = 0.28 + (abs(hash(str(sp.get("viewer", "")) + str(sp.get("sprite_idx", 0)))) % 32) / 100.0
+            sp["float_y"] = fy_ratio
+        y_base = rect.top() + h * fy_ratio
+        y = y_base + math.sin(now * (spd * 1.35) + phase) * (7.5 * sc)
+        tilt_deg = 4.5 * (0.3 if is_paused else 1.0) + math.sin(now * spd + phase) * 3.5
+
+        p.save()
+        p.translate(x, y)
+        if facing < 0:
+            p.scale(-1.0, 1.0)
+        p.rotate(tilt_deg)
+        p.setOpacity(min(1.0, ease * 1.15))
+        p.drawPixmap(
+            QRectF(-draw_w * 0.5, -draw_h * 0.5, draw_w, draw_h),
+            custom_pix,
+            QRectF(0, 0, custom_pix.width(), custom_pix.height()),
+        )
+        p.restore()
+        return
+
+    # 3. 原地靜止模式：still
+    if motion == "still":
+        if kind in ("lantern", "crane"):
+            y = rect.top() + h * float(sp.get("ry", 0.36))
+            p.save()
+            p.translate(x, y)
+            p.setOpacity(min(1.0, ease * 1.15))
+            p.drawPixmap(
+                QRectF(-draw_w * 0.5, -draw_h * 0.5, draw_w, draw_h),
+                custom_pix,
+                QRectF(0, 0, custom_pix.width(), custom_pix.height()),
+            )
+            p.restore()
+        else:
+            p.save()
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(0, 0, 0, 44 if is_dark else 28))
+            p.drawEllipse(QPointF(x, soil_y + 1.5 * sc), draw_w * 0.32, max(2.0, 3.0 * sc))
+            p.translate(x, soil_y + 2.0 * sc)
+            p.setOpacity(min(1.0, ease * 1.15))
+            p.drawPixmap(
+                QRectF(-draw_w * 0.5, -draw_h, draw_w, draw_h),
+                custom_pix,
+                QRectF(0, 0, custom_pix.width(), custom_pix.height()),
+            )
+            p.restore()
+        return
+
+    # 4. 預設搖擺（地面植物微風輕擺）
+    sway_deg = math.sin(now * spd + phase) * 4.5 + float(sp.get("lean", 0.0)) * 18.0
+    p.save()
+    p.translate(x, soil_y + 2.0 * sc)
+    p.rotate(sway_deg)
+    p.setOpacity(min(1.0, ease * 1.15))
+    p.drawPixmap(
+        QRectF(-draw_w * 0.5, -draw_h, draw_w, draw_h),
+        custom_pix,
+        QRectF(0, 0, custom_pix.width(), custom_pix.height()),
+    )
+    p.restore()
 
 
 def _draw_terrarium_scene(
@@ -436,6 +675,14 @@ def _draw_terrarium_scene(
         kind = sp["kind"]
         col = QColor(sp["color"])
         custom_pix = _pick_custom_sprite(sp, custom_assets)
+        slot_total_scale, slot_motion = _get_slot_scale_and_motion(kind, custom_assets)
+
+        # 若該類別已自訂貼圖且設定了專屬活動方式（非預設），由統一動態引擎接管（例如把星燈／紙鶴也設成地面跑跳小人，或把花朵設成空中飄浮）
+        if custom_pix is not None and custom_pix.height() > 0 and slot_motion != "default":
+            _draw_custom_sprite_with_motion(
+                p, rect, soil_y, sc, sp, custom_pix, now, ease, slot_total_scale, slot_motion, is_dark, is_exhibition
+            )
+            continue
 
         if kind in ("sprout", "flower"):
             # 確保花株高度飽滿自然
@@ -445,23 +692,9 @@ def _draw_terrarium_scene(
             h_px = h * base_ratio * ease
 
             if custom_pix is not None and custom_pix.height() > 0:
-                # 使用者自訂透明 PNG（根部錨定於土壤線，隨自訂倍率與微風自然輕擺）
-                sp_scale = max(0.6, min(2.4, float((custom_assets or {}).get("custom_sprite_scale", 140) or 140) / 100.0))
-                aspect = float(custom_pix.width()) / float(custom_pix.height())
-                base_draw_h = max(44.0 * sc, h_px) * sp_scale
-                draw_h = min(h * 0.72, base_draw_h)
-                draw_w = min(draw_h * aspect, draw_h * 1.9)
-                sway_deg = math.sin(now * sp["speed"] + sp["phase"]) * 4.5 + sp["lean"] * 18.0
-                p.save()
-                p.translate(x, soil_y + 2.0 * sc)
-                p.rotate(sway_deg)
-                p.setOpacity(min(1.0, ease * 1.15))
-                p.drawPixmap(
-                    QRectF(-draw_w * 0.5, -draw_h, draw_w, draw_h),
-                    custom_pix,
-                    QRectF(0, 0, custom_pix.width(), custom_pix.height()),
+                _draw_custom_sprite_with_motion(
+                    p, rect, soil_y, sc, sp, custom_pix, now, ease, slot_total_scale, "default", is_dark, is_exhibition
                 )
-                p.restore()
                 continue
 
             top_x = x + h_px * sp["lean"] + sway
@@ -550,10 +783,9 @@ def _draw_terrarium_scene(
             p.drawEllipse(QPointF(cx, y - lh), 1.8 * sc, 1.8 * sc)
 
             if custom_pix is not None and custom_pix.height() > 0:
-                sp_scale = max(0.6, min(2.4, float((custom_assets or {}).get("custom_sprite_scale", 140) or 140) / 100.0))
                 aspect = float(custom_pix.width()) / float(custom_pix.height())
-                draw_h = min(h * 0.52, max(28.0 * sc, 36.0 * sc * ease) * sp_scale)
-                draw_w = min(draw_h * aspect, draw_h * 1.8)
+                draw_h = min(h * 0.65, max(24.0 * sc, 36.0 * sc * ease) * slot_total_scale)
+                draw_w = min(draw_h * aspect, draw_h * 1.9)
                 p.save()
                 p.translate(cx, y - lh)
                 p.rotate(math.sin(now * sp["speed"] + sp["phase"]) * 5.0)
@@ -614,9 +846,8 @@ def _draw_terrarium_scene(
                 p.drawEllipse(QPointF(tx, ty), tr, tr)
 
             if custom_pix is not None and custom_pix.height() > 0:
-                sp_scale = max(0.6, min(2.4, float((custom_assets or {}).get("custom_sprite_scale", 140) or 140) / 100.0))
                 aspect = float(custom_pix.width()) / float(custom_pix.height())
-                draw_h = min(h * 0.52, max(30.0 * sc, 38.0 * sc * ease) * sp_scale)
+                draw_h = min(h * 0.65, max(26.0 * sc, 38.0 * sc * ease) * slot_total_scale)
                 draw_w = min(draw_h * aspect, draw_h * 2.0)
                 p.save()
                 p.translate(cx, y)
@@ -938,8 +1169,8 @@ class TerrariumManagerDialog(QDialog):
         self.setWindowTitle("觀眾共創生態瓶與紀念畫作")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
-        self.resize(760, 680)
-        self.setMinimumSize(640, 560)
+        self.resize(860, 700)
+        self.setMinimumSize(780, 600)
         self.setProperty("_ytsc_dark_qss", MAIN_STYLESHEET)
         self.setStyleSheet(remap_stylesheet_for_theme(MAIN_STYLESHEET))
 
@@ -1036,59 +1267,85 @@ class TerrariumManagerDialog(QDialog):
         self.sp_obs_h.valueChanged.connect(self._on_cfg_changed)
         r4.addWidget(self.sp_obs_h)
 
-        r4.addWidget(QLabel("自訂圖倍率："))
+        r4.addWidget(QLabel("貼圖全域倍率："))
         self.sp_sprite_scale = QSpinBox()
-        self.sp_sprite_scale.setRange(60, 240)
+        self.sp_sprite_scale.setRange(50, 250)
         self.sp_sprite_scale.setSingleStep(10)
         self.sp_sprite_scale.setSuffix(" %")
         self.sp_sprite_scale.setFixedHeight(28)
+        self.sp_sprite_scale.setToolTip("統一放大或縮小所有自訂貼圖（會與下方各類別獨立大小相乘）")
         self.sp_sprite_scale.valueChanged.connect(self._on_cfg_changed)
         r4.addWidget(self.sp_sprite_scale)
         r4.addStretch()
         cv.addLayout(r4)
         root.addWidget(cfg_card)
 
-        # 自訂替換手繪素材卡片（支援透明 PNG / WebP 多選隨機輪替）
+        # 自訂替換手繪素材卡片（支援透明 PNG / WebP 多選隨機輪替 ＋ 獨立大小與活動方式）
         asset_card = make_card_frame()
         av = QVBoxLayout(asset_card)
         av.setContentsMargins(14, 12, 14, 12)
         av.setSpacing(7)
 
-        lbl_a = QLabel("自訂替換素材（可選透明 PNG / WebP 取代預設手繪，未選則維持內建向量手繪）")
+        lbl_a = QLabel("自訂貼圖素材、獨立大小與活動方式（可讓小人物在草地左右走動、蹦跳、快跑或空中飄浮）")
         lbl_a.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {TEXT_PRIMARY};")
         av.addWidget(lbl_a)
 
         self._asset_labels = {}
-        for cfg_key, title_txt, is_multi in (
-            ("custom_sprout_paths", "簽到嫩芽：", True),
-            ("custom_flower_paths", "關鍵字花朵：", True),
-            ("custom_lantern_paths", "會員星燈：", True),
-            ("custom_crane_paths", "SC 金紙鶴：", True),
-            ("custom_bg_path", "生態瓶底圖：", False),
+        self._slot_motion_combos = {}
+        self._slot_scale_spins = {}
+        for cfg_key, slot_kind, title_txt, is_multi in (
+            ("custom_sprout_paths", "sprout", "簽到嫩芽：", True),
+            ("custom_flower_paths", "flower", "關鍵字花朵：", True),
+            ("custom_lantern_paths", "lantern", "會員星燈：", True),
+            ("custom_crane_paths", "crane", "SC 金紙鶴：", True),
+            ("custom_bg_path", "", "生態瓶底圖：", False),
         ):
             ar = QHBoxLayout()
-            ar.setSpacing(8)
+            ar.setSpacing(6)
             lt_a = QLabel(title_txt)
-            lt_a.setFixedWidth(84)
+            lt_a.setFixedWidth(82)
             lt_a.setStyleSheet(f"font-size: 12px; color: {TEXT_PRIMARY};")
             lbl_val = QLabel("內建向量手繪" if is_multi else "內建水彩天空")
             lbl_val.setStyleSheet(f"font-size: 12px; color: {TEXT_MUTED};")
             self._asset_labels[cfg_key] = lbl_val
 
-            btn_pick = QPushButton(" 選圖（可多選）" if is_multi else " 選擇底圖")
+            ar.addWidget(lt_a)
+            ar.addWidget(lbl_val, 1)
+
+            if is_multi and slot_kind:
+                cmb_m = QComboBox()
+                cmb_m.setFixedHeight(28)
+                cmb_m.setFixedWidth(122)
+                cmb_m.setToolTip("選擇此類別自訂貼圖在生態瓶中的活動方式")
+                for m_code, m_lbl in SPRITE_MOTION_OPTIONS:
+                    cmb_m.addItem(m_lbl, m_code)
+                cmb_m.currentIndexChanged.connect(self._on_cfg_changed)
+                self._slot_motion_combos[slot_kind] = cmb_m
+                ar.addWidget(cmb_m)
+
+                sp_s = QSpinBox()
+                sp_s.setRange(40, 300)
+                sp_s.setSingleStep(10)
+                sp_s.setSuffix(" %")
+                sp_s.setFixedSize(76, 28)
+                sp_s.setToolTip("單獨調整此類別自訂貼圖的大小倍率")
+                sp_s.valueChanged.connect(self._on_cfg_changed)
+                self._slot_scale_spins[slot_kind] = sp_s
+                ar.addWidget(sp_s)
+
+            btn_pick = QPushButton(" 選圖" if is_multi else " 選擇底圖")
             btn_pick.setIcon(get_duotone_icon("upload", 13, "blue"))
             btn_pick.setFixedHeight(28)
             btn_pick.setCursor(Qt.PointingHandCursor)
+            btn_pick.setToolTip("可一次多選多張透明 PNG / WebP 隨機輪替" if is_multi else "選擇生態瓶自訂底圖")
             btn_pick.clicked.connect(lambda _c=False, k=cfg_key, m=is_multi: self._pick_custom_asset(k, m))
 
             btn_clr = QPushButton("還原")
             btn_clr.setFixedHeight(28)
-            btn_clr.setFixedWidth(54)
+            btn_clr.setFixedWidth(52)
             btn_clr.setCursor(Qt.PointingHandCursor)
-            btn_clr.clicked.connect(lambda _c=False, k=cfg_key, m=is_multi: self._clear_custom_asset(k, m))
+            btn_clr.clicked.connect(lambda _c=False, k=cfg_key, m=is_multi, sk=slot_kind: self._clear_custom_asset(k, m, sk))
 
-            ar.addWidget(lt_a)
-            ar.addWidget(lbl_val, 1)
             ar.addWidget(btn_pick)
             ar.addWidget(btn_clr)
             av.addLayout(ar)
@@ -1197,6 +1454,12 @@ class TerrariumManagerDialog(QDialog):
             self.sp_obs_w.setValue(int(c.get("obs_width", 720) or 720))
             self.sp_obs_h.setValue(int(c.get("obs_height", 340) or 340))
             self.sp_sprite_scale.setValue(int(c.get("custom_sprite_scale", 140) or 140))
+            for sk, cmb in getattr(self, "_slot_motion_combos", {}).items():
+                mi = cmb.findData(str(c.get(f"custom_{sk}_motion", "default") or "default"))
+                if mi >= 0:
+                    cmb.setCurrentIndex(mi)
+            for sk, spn in getattr(self, "_slot_scale_spins", {}).items():
+                spn.setValue(int(c.get(f"custom_{sk}_scale", 100) or 100))
             self._refresh_asset_labels()
         finally:
             self._loading = False
@@ -1236,9 +1499,13 @@ class TerrariumManagerDialog(QDialog):
         self.engine.save()
         self.engine.changed.emit()
 
-    def _clear_custom_asset(self, cfg_key: str, is_multi: bool) -> None:
+    def _clear_custom_asset(self, cfg_key: str, is_multi: bool, slot_kind: str = "") -> None:
         c = self.engine.cfg()
         c[cfg_key] = [] if is_multi else ""
+        if slot_kind:
+            c[f"custom_{slot_kind}_scale"] = 100
+            c[f"custom_{slot_kind}_motion"] = "default"
+            self._load_cfg()
         self._refresh_asset_labels()
         self.engine.save()
         self.engine.changed.emit()
@@ -1255,6 +1522,10 @@ class TerrariumManagerDialog(QDialog):
         c["obs_width"] = int(self.sp_obs_w.value())
         c["obs_height"] = int(self.sp_obs_h.value())
         c["custom_sprite_scale"] = int(self.sp_sprite_scale.value())
+        for sk, cmb in getattr(self, "_slot_motion_combos", {}).items():
+            c[f"custom_{sk}_motion"] = str(cmb.currentData() or "default")
+        for sk, spn in getattr(self, "_slot_scale_spins", {}).items():
+            c[f"custom_{sk}_scale"] = int(spn.value())
         self.engine.save()
 
     def _refresh_stats(self) -> None:
