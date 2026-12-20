@@ -1,11 +1,11 @@
 import math
 import re
 import time
-from typing import Optional, Tuple
+from typing import Callable, Optional, Tuple
 
-from PyQt5.QtCore import QRectF, Qt, QTimer
-from PyQt5.QtGui import QColor, QFont, QFontMetrics, QPainter
-from PyQt5.QtWidgets import QLabel
+from PyQt5.QtCore import QEvent, QObject, QPoint, QRectF, Qt, QTimer
+from PyQt5.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
+from PyQt5.QtWidgets import QApplication, QComboBox, QLabel, QWidget
 
 ANIM_STYLE_OPTIONS = [
     ("roll", "滾輪翻轉"),
@@ -469,3 +469,260 @@ class AnimatedMetricLabel(QLabel):
         t = ease_out_cubic(elapsed / self._duration)
         cur = self._start_val + (self._target_val - self._start_val) * t
         self.setText(self._format_current(cur))
+
+
+# ==========================================================
+# 數字動畫下拉選單「滑鼠懸停即時循環預覽浮窗」（與歌回動畫預覽一致）
+# ==========================================================
+class NumberAnimPreviewPopup(QWidget):
+    """滑鼠懸停在數字跳動動畫下拉選單或選項上時，於旁邊即時 60 FPS 循環示範該動畫。"""
+
+    def __init__(self, get_prefix: Optional[Callable[[], str]] = None, step: int = 1, use_commas: bool = False):
+        super().__init__(None)
+        self._get_prefix = get_prefix
+        self._step = max(1, int(step or 1))
+        self._use_commas = bool(use_commas)
+        self._style_key = "roll"
+        self._demo_val = 12 if self._step == 1 else 1200
+        self._anim = AnimatedNumberState(self._demo_val)
+        self._anim.set_target(self._demo_val, style="none")
+        self._next_step_mono = 0.0
+
+        self.setProperty("_ytsc_skip_theme", True)
+        self.setWindowFlags(Qt.ToolTip | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.resize(272, 108)
+
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._on_tick)
+
+    def _style_label(self) -> str:
+        for k, lbl in ANIM_STYLE_OPTIONS:
+            if k == self._style_key:
+                return lbl
+        return self._style_key
+
+    def _trigger_demo_step(self) -> None:
+        self._demo_val += self._step
+        if self._step == 1 and self._demo_val > 99:
+            self._demo_val = 12
+        elif self._step > 1 and self._demo_val > 9900:
+            self._demo_val = 1200
+        self._anim.set_target(self._demo_val, style=self._style_key)
+        self._next_step_mono = time.monotonic() + 1.10
+
+    def show_preview(self, style_key: str, anchor: QWidget) -> None:
+        self._style_key = style_key or "roll"
+        self._demo_val = 12 if self._step == 1 else 1200
+        self._anim = AnimatedNumberState(self._demo_val)
+        self._anim.set_target(self._demo_val, style="none")
+        if self._style_key != "none":
+            self._trigger_demo_step()
+        else:
+            self._next_step_mono = 0.0
+
+        self._position_near(anchor)
+        self.show()
+        self.raise_()
+        if not self._timer.isActive():
+            self._timer.start(16)
+        self.update()
+
+    def _position_near(self, anchor: QWidget) -> None:
+        if anchor is None:
+            return
+        try:
+            g_tl = anchor.mapToGlobal(QPoint(0, 0))
+            aw, ah = anchor.width(), anchor.height()
+        except RuntimeError:
+            return
+        pw, ph = self.width(), self.height()
+        x = g_tl.x() + aw + 10
+        y = g_tl.y() + (ah - ph) // 2
+
+        scr = QApplication.screenAt(g_tl) or QApplication.primaryScreen()
+        if scr is not None:
+            sg = scr.availableGeometry()
+            if x + pw > sg.right() - 8:
+                x = g_tl.x() - pw - 10
+            if x < sg.left() + 8:
+                x = max(sg.left() + 8, min(sg.right() - pw - 8, g_tl.x()))
+                y = g_tl.y() - ph - 8
+            y = max(sg.top() + 8, min(sg.bottom() - ph - 8, y))
+        self.move(int(x), int(y))
+
+    def hide_preview(self) -> None:
+        self._timer.stop()
+        if self.isVisible():
+            self.hide()
+
+    def _on_tick(self) -> None:
+        if not self.isVisible():
+            self._timer.stop()
+            return
+        self._anim.tick()
+        if self._style_key != "none" and time.monotonic() >= self._next_step_mono:
+            self._trigger_demo_step()
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setRenderHint(QPainter.TextAntialiasing, True)
+        w, h = float(self.width()), float(self.height())
+
+        card = QRectF(4.0, 4.0, w - 8.0, h - 8.0)
+        p.setPen(QPen(QColor(186, 178, 166, 150), 1.0))
+        p.setBrush(QColor(22, 24, 30, 242))
+        p.drawRoundedRect(card, 4.0, 4.0)
+
+        # 頂部動畫名稱標籤
+        try:
+            from preset_styles import resolve_bundled_default_font
+            fam = resolve_bundled_default_font()
+        except Exception:
+            fam = "微軟正黑體"
+
+        f_hdr = QFont(fam, 9, QFont.Bold)
+        p.setFont(f_hdr)
+        p.setPen(QColor("#b8b2a6"))
+        p.drawText(QRectF(card.x() + 12.0, card.y() + 7.0, card.width() - 24.0, 18.0), Qt.AlignLeft | Qt.AlignVCenter, f"動畫預覽 · {self._style_label()}")
+
+        p.setPen(QPen(QColor(255, 255, 255, 28), 0.8))
+        p.drawLine(int(card.x() + 12.0), int(card.y() + 28.0), int(card.right() - 12.0), int(card.y() + 28.0))
+
+        # 60 FPS 動畫示範區
+        prefix = ""
+        if self._get_prefix is not None:
+            try:
+                prefix = str(self._get_prefix() or "")
+            except Exception:
+                prefix = ""
+        if not prefix:
+            prefix = "早安：" if self._step == 1 else "NT$ "
+
+        f_num = QFont(fam, 22, QFont.Bold)
+        num_rect = QRectF(card.x() + 12.0, card.y() + 34.0, card.width() - 24.0, card.height() - 42.0)
+        draw_animated_number(
+            painter=p,
+            rect=num_rect,
+            state=self._anim,
+            style=self._style_key,
+            font=f_num,
+            text_color=QColor("#f4f1ea"),
+            prefix=prefix,
+            suffix="",
+            use_commas=self._use_commas,
+            align_center=True,
+            enable_shadow=True,
+        )
+        p.end()
+
+
+class _NumberAnimHoverFilter(QObject):
+    """監聽動畫下拉選單與展開清單的懸停／高亮事件，實現移到選項上立即預覽動畫。"""
+
+    def __init__(
+        self,
+        combo: QComboBox,
+        get_prefix: Optional[Callable[[], str]] = None,
+        step: int = 1,
+        use_commas: bool = False,
+    ):
+        super().__init__(combo)
+        self._combo = combo
+        self._popup = NumberAnimPreviewPopup(get_prefix=get_prefix, step=step, use_commas=use_commas)
+        self._pending: Optional[Tuple[str, QWidget]] = None
+        self._delay_timer = QTimer(self)
+        self._delay_timer.setSingleShot(True)
+        self._delay_timer.timeout.connect(self._show_pending)
+
+        combo.installEventFilter(self)
+        view = combo.view()
+        if view is not None:
+            view.installEventFilter(self)
+            vp = view.viewport()
+            if vp is not None:
+                vp.installEventFilter(self)
+        combo.highlighted.connect(self._on_highlighted)
+        combo.destroyed.connect(self._cleanup)
+
+    def _schedule(self, style_key: str, anchor: QWidget, delay_ms: int) -> None:
+        self._pending = (style_key, anchor)
+        if self._popup.isVisible() or delay_ms <= 0:
+            self._delay_timer.stop()
+            self._popup.show_preview(style_key, anchor)
+        else:
+            self._delay_timer.start(delay_ms)
+
+    def _show_pending(self) -> None:
+        if not self._pending:
+            return
+        style_key, anchor = self._pending
+        try:
+            view = self._combo.view()
+            if not (self._combo.underMouse() or (view is not None and view.isVisible())):
+                self._pending = None
+                return
+            self._popup.show_preview(style_key, anchor)
+        except RuntimeError:
+            self._pending = None
+
+    def _cancel(self) -> None:
+        self._delay_timer.stop()
+        self._pending = None
+        try:
+            self._popup.hide_preview()
+        except RuntimeError:
+            pass
+
+    def _cleanup(self) -> None:
+        self._cancel()
+        try:
+            self._popup.close()
+        except RuntimeError:
+            pass
+
+    def _on_highlighted(self, index: int) -> None:
+        if index < 0:
+            return
+        style_key = str(self._combo.itemData(index) or "roll")
+        view = self._combo.view()
+        anchor = view if (view is not None and view.isVisible()) else self._combo
+        # 展開下拉選單滑到選項上時幾乎即時出現（120ms 防抖），已開啟時零延遲切換
+        self._schedule(style_key, anchor, delay_ms=120)
+
+    def eventFilter(self, obj, event) -> bool:
+        et = event.type()
+        if obj is self._combo:
+            if et == QEvent.Enter:
+                style_key = str(self._combo.currentData() or "roll")
+                self._schedule(style_key, self._combo, delay_ms=420)
+            elif et == QEvent.Leave:
+                view = self._combo.view()
+                if view is None or not view.isVisible():
+                    self._cancel()
+            elif et in (QEvent.Hide, QEvent.Close):
+                self._cancel()
+        else:
+            # combo.view() 或 viewport()
+            if et in (QEvent.Hide, QEvent.Close):
+                self._cancel()
+            elif et == QEvent.Leave:
+                if not self._combo.underMouse():
+                    self._cancel()
+        return False
+
+
+def attach_number_anim_hover_preview(
+    combo: QComboBox,
+    get_prefix: Optional[Callable[[], str]] = None,
+    step: int = 1,
+    use_commas: bool = False,
+) -> _NumberAnimHoverFilter:
+    """為數字動畫 QComboBox 掛載「滑鼠放在選項上即時循環預覽動畫」浮窗。"""
+    helper = _NumberAnimHoverFilter(combo, get_prefix=get_prefix, step=step, use_commas=use_commas)
+    combo._num_anim_hover_helper = helper
+    return helper

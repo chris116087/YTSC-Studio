@@ -31,7 +31,12 @@ from PyQt5.QtWidgets import (
 
 from config import ICON_FILE
 from icons import get_duotone_icon, get_duotone_pixmap
-from number_animator import ANIM_STYLE_OPTIONS, AnimatedNumberState, draw_animated_number
+from number_animator import (
+    ANIM_STYLE_OPTIONS,
+    AnimatedNumberState,
+    attach_number_anim_hover_preview,
+    draw_animated_number,
+)
 from preset_styles import (
     StylePresetBar,
     draw_jp_progress_bar_chrome,
@@ -1003,9 +1008,16 @@ class ProgressBarSettingsDialog(QWidget):
         l5.setStyleSheet(f"font-size: 11px; color: {TEXT_MUTED}; font-weight: bold;")
         self.combo_anim_style = QComboBox()
         self.combo_anim_style.setFixedHeight(32)
+        self.combo_anim_style.setToolTip("滑鼠停在下拉選單或選項上即可即時循環預覽該動畫")
         for key, label in ANIM_STYLE_OPTIONS:
             self.combo_anim_style.addItem(label, key)
         self.combo_anim_style.currentIndexChanged.connect(self.on_anim_style_changed)
+        attach_number_anim_hover_preview(
+            self.combo_anim_style,
+            get_prefix=lambda: "NT$ ",
+            step=100,
+            use_commas=True,
+        )
         c5.addWidget(l5)
         c5.addWidget(self.combo_anim_style)
 

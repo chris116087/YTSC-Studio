@@ -26,7 +26,12 @@ from PyQt5.QtWidgets import (
 
 from config import ICON_FILE
 from icons import get_duotone_icon, get_duotone_pixmap
-from number_animator import ANIM_STYLE_OPTIONS, AnimatedNumberState, draw_animated_number
+from number_animator import (
+    ANIM_STYLE_OPTIONS,
+    AnimatedNumberState,
+    attach_number_anim_hover_preview,
+    draw_animated_number,
+)
 from preset_styles import StylePresetBar, draw_jp_card_frame, get_default_preset_data, resolve_preset_path
 from theme import (
     ACCENT_BLUE,
@@ -642,24 +647,22 @@ class KeywordCounterSettingsDialog(QWidget):
         lbl_anim.setStyleSheet(f"color: {TEXT_SUB}; font-size: 12px;")
         self.combo_anim_style = QComboBox()
         self.combo_anim_style.setFixedHeight(32)
+        self.combo_anim_style.setToolTip("滑鼠停在下拉選單或選項上即可即時循環預覽該動畫")
         for key, label in ANIM_STYLE_OPTIONS:
             self.combo_anim_style.addItem(label, key)
         self.combo_anim_style.currentIndexChanged.connect(self.on_anim_style_changed)
-
-        btn_preview_anim = QPushButton(" 預覽動畫")
-        btn_preview_anim.setIcon(get_duotone_icon("play", 13, "cyan"))
-        btn_preview_anim.setIconSize(QSize(13, 13))
-        btn_preview_anim.setFixedHeight(32)
-        btn_preview_anim.setCursor(Qt.PointingHandCursor)
-        btn_preview_anim.setToolTip("在上方即時預覽區播放一次目前選擇的數字跳動動畫（不會改變實際計數）")
-        btn_preview_anim.clicked.connect(self.preview_current_animation)
+        attach_number_anim_hover_preview(
+            self.combo_anim_style,
+            get_prefix=lambda: (self.current_kw.get("prefix", "早安：") if self.current_kw else "早安："),
+            step=1,
+            use_commas=False,
+        )
 
         r_cnt.addWidget(lbl_cnt)
         r_cnt.addWidget(self.spin_count)
         r_cnt.addSpacing(8)
         r_cnt.addWidget(lbl_anim)
         r_cnt.addWidget(self.combo_anim_style, 1)
-        r_cnt.addWidget(btn_preview_anim)
         cb_v.addLayout(r_cnt)
         t1_v.addWidget(c_basic)
 
@@ -1005,20 +1008,6 @@ class KeywordCounterSettingsDialog(QWidget):
 
         self.is_loading = False
         self.refresh_sticker_list()
-
-    def preview_current_animation(self) -> None:
-        if not self.current_kw:
-            return
-        style = self.combo_anim_style.currentData() or "roll"
-        if style == "none":
-            if hasattr(self.main_app, "show_toast"):
-                self.main_app.show_toast("目前已選擇「關閉動畫」，請改選其他動畫風格即可預覽")
-            return
-        self.preview.trigger_count_animation(
-            int(self.current_kw.get("count", 0) or 0),
-            style=style,
-            force_replay=True,
-        )
 
     def on_anim_style_changed(self) -> None:
         if self.is_loading or not self.current_kw:
