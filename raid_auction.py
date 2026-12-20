@@ -36,7 +36,12 @@ from PyQt5.QtWidgets import (
 
 from config import ICON_FILE
 from icons import get_duotone_icon, get_duotone_pixmap
-from preset_styles import FRAME_STYLE_OPTIONS, draw_jp_card_frame, resolve_bundled_default_font
+from preset_styles import (
+    FRAME_STYLE_OPTIONS,
+    attach_frame_style_hover_preview,
+    draw_jp_card_frame,
+    resolve_bundled_default_font,
+)
 from theme import (
     AMBER_BTN_STYLE,
     MAIN_STYLESHEET,
@@ -748,6 +753,7 @@ class RaidAuctionDialog(QDialog):
         for code, lbl in FRAME_STYLE_OPTIONS:
             self.cmb_frame.addItem(lbl, code)
         self.cmb_frame.currentIndexChanged.connect(self._on_cfg_changed)
+        attach_frame_style_hover_preview(self.cmb_frame, get_colors_fn=self.engine.cfg)
         f_row.addWidget(QLabel("OBS 展框版型（連動首頁全工具 6 套主題）："))
         f_row.addWidget(self.cmb_frame, 1)
         root.addLayout(f_row)

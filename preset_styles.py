@@ -7,9 +7,10 @@ YTSC Studio v0.8 — 藝廊畫冊極簡 UI 風格系統（Editorial Gallery Mini
 import copy
 import os
 import sys
-from typing import Callable, Dict, List, Optional
+import time
+from typing import Callable, Dict, List, Optional, Tuple
 
-from PyQt5.QtCore import QPointF, QRectF, QSize, Qt
+from PyQt5.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, QTimer
 from PyQt5.QtGui import (
     QBrush,
     QColor,
@@ -24,6 +25,7 @@ from PyQt5.QtGui import (
     QRadialGradient,
 )
 from PyQt5.QtWidgets import (
+    QApplication,
     QComboBox,
     QFrame,
     QHBoxLayout,
@@ -32,6 +34,7 @@ from PyQt5.QtWidgets import (
     QMessageBox,
     QPushButton,
     QVBoxLayout,
+    QWidget,
 )
 
 from icons import get_duotone_icon, get_duotone_pixmap
@@ -873,8 +876,15 @@ class StylePresetBar(QFrame):
         self.combo = QComboBox()
         self.combo.setFixedHeight(28)
         self.combo.setIconSize(QSize(13, 13))
+        self.combo.setToolTip("滑鼠停在下拉選單或展開選項上即可即時預覽各風格配色與展框")
         self.combo.wheelEvent = lambda e: e.ignore()
         self.combo.currentIndexChanged.connect(self._update_del_btn)
+        attach_combo_hover_preview(
+            self.combo,
+            render_fn=self._render_preset_hover_preview,
+            size=(276, 122),
+            animate_fps=0,
+        )
 
         self.btn_apply = QPushButton(" 套用風格")
         self.btn_apply.setIcon(get_duotone_icon("sparkle", 13, "blue"))
@@ -991,7 +1001,7 @@ class StylePresetBar(QFrame):
         sel_idx = 0
         for i, entry in enumerate(self._entries):
             is_custom = not entry["builtin"]
-            tag = "💾 " if is_custom else ""
+            tag = "[自訂] " if is_custom else ""
             self.combo.addItem(_make_swatch_icon(entry.get("swatch", "#f2f1ef"), is_custom), f"{tag}{entry['name']}")
             if prev_name and entry["name"] == prev_name:
                 sel_idx = i
@@ -999,6 +1009,59 @@ class StylePresetBar(QFrame):
             self.combo.setCurrentIndex(sel_idx)
         self.combo.blockSignals(False)
         self._update_del_btn()
+
+    def _render_preset_hover_preview(self, p: QPainter, rect: QRectF, idx: int, _elapsed: float) -> None:
+        if not (0 <= idx < len(self._entries)):
+            return
+        entry = self._entries[idx]
+        data = entry.get("data") if isinstance(entry.get("data"), dict) else {}
+        bg = str(data.get("bg_color") or data.get("lyrics_bg") or entry.get("swatch") or "#f2f1ef")
+        bd = str(data.get("border_color") or "#c2bfba")
+        acc = str(data.get("accent_color") or data.get("lyrics_accent") or "#1c1d20")
+        ink = str(data.get("text_color") or data.get("lyrics_color") or ("#f2efe8" if QColor(bg).lightness() < 128 else "#18181b"))
+        mut = str(data.get("muted_color") or ("#9e9b93" if QColor(bg).lightness() < 128 else "#7a7772"))
+        fstyle = str(data.get("frame_style") or "ed_gallery")
+        cr = float(data.get("corner_radius", 0) or 0)
+        bw = float(data.get("border_width", 1.0) or 1.0)
+
+        fam = resolve_bundled_default_font()
+        p.fillRect(rect, QColor(20, 22, 28, 240))
+        p.setPen(QPen(QColor(186, 178, 166, 145), 1.0))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 4.0, 4.0)
+
+        p.setFont(QFont(fam, 8, QFont.Bold))
+        p.setPen(QColor("#b8b2a6"))
+        p.drawText(QRectF(rect.x() + 10, rect.y() + 5, rect.width() - 20, 16), Qt.AlignLeft | Qt.AlignVCenter, f"風格預覽 · {entry['name']}")
+
+        card_r = QRectF(rect.x() + 12, rect.y() + 26, rect.width() - 24, rect.height() - 36)
+        draw_jp_card_frame(
+            p,
+            card_r,
+            frame_style=fstyle,
+            bg_color=bg,
+            bg_alpha=248,
+            border_color=bd,
+            border_width=max(1.0, bw),
+            corner_radius=min(12.0, cr),
+            accent_color=acc,
+            title_tag="PREVIEW",
+            compact=True,
+        )
+        p.setFont(QFont(fam, 11, QFont.Bold))
+        p.setPen(QColor(ink))
+        p.drawText(QRectF(card_r.x() + 16, card_r.y() + 18, card_r.width() - 32, 22), Qt.AlignLeft | Qt.AlignVCenter, "YTSC Studio 風格示例")
+        p.setFont(QFont(fam, 8))
+        p.setPen(QColor(mut))
+        p.drawText(QRectF(card_r.x() + 16, card_r.y() + 42, card_r.width() - 78, 18), Qt.AlignLeft | Qt.AlignVCenter, "紙感底色 · 框線與字色搭配")
+
+        # 右下角 3 顆配色小色票（底色／邊框／強調色）
+        for si, hex_c in enumerate((bg, bd, acc)):
+            sx = card_r.right() - 48 + si * 13
+            sy = card_r.bottom() - 16
+            p.setPen(QPen(QColor(ink), 0.7))
+            p.setBrush(QColor(hex_c))
+            p.drawEllipse(QPointF(sx, sy), 4.2, 4.2)
 
     def _update_del_btn(self) -> None:
         idx = self.combo.currentIndex()
@@ -1012,7 +1075,7 @@ class StylePresetBar(QFrame):
         entry = self._entries[idx]
         self.apply_fn(copy.deepcopy(entry["data"]))
         if self.main_app is not None and hasattr(self.main_app, "show_toast"):
-            self.main_app.show_toast(f"✨ 已套用風格「{entry['name']}」")
+            self.main_app.show_toast(f"已套用風格「{entry['name']}」")
 
     def save_current_as_preset(self) -> None:
         data = self.capture_fn()
@@ -1034,7 +1097,7 @@ class StylePresetBar(QFrame):
         if save_custom_preset(self.main_app, self.tool_key, clean, data, swatch=str(swatch)):
             self.refresh_presets(select_name=clean)
             if self.main_app is not None and hasattr(self.main_app, "show_toast"):
-                self.main_app.show_toast(f"💾 已儲存自訂風格「{clean}」")
+                self.main_app.show_toast(f"已儲存自訂風格「{clean}」")
 
     def delete_selected(self) -> None:
         idx = self.combo.currentIndex()
@@ -1054,4 +1117,257 @@ class StylePresetBar(QFrame):
             if delete_custom_preset(self.main_app, self.tool_key, entry["name"]):
                 self.refresh_presets()
                 if self.main_app is not None and hasattr(self.main_app, "show_toast"):
-                    self.main_app.show_toast(f"🗑 已刪除風格「{entry['name']}」")
+                    self.main_app.show_toast(f"已刪除風格「{entry['name']}」")
+
+
+# ==========================================================
+# 共用下拉選單「滑鼠懸停即時預覽浮窗」（風格預設／展框版型／活動方式／配色方案通用）
+# ==========================================================
+class ComboHoverPreviewPopup(QWidget):
+    """通用無焦點懸停預覽浮窗（支援靜態視覺預覽與 60 FPS 即時動畫預覽）。"""
+
+    def __init__(
+        self,
+        render_fn: Callable[[QPainter, QRectF, int, float], None],
+        size: Tuple[int, int] = (272, 118),
+        animate_fps: int = 0,
+    ):
+        super().__init__(None)
+        self._render_fn = render_fn
+        self._animate_fps = max(0, int(animate_fps or 0))
+        self._current_index: int = -1
+        self._started_mono: float = time.monotonic()
+
+        self.setProperty("_ytsc_skip_theme", True)
+        self.setWindowFlags(Qt.ToolTip | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.resize(int(size[0]), int(size[1]))
+
+        self._timer: Optional[QTimer] = None
+        if self._animate_fps > 0:
+            self._timer = QTimer(self)
+            self._timer.timeout.connect(self._on_tick)
+
+    def show_for_index(self, index: int, anchor: QWidget) -> None:
+        if index < 0:
+            return
+        if index != self._current_index:
+            self._current_index = index
+            self._started_mono = time.monotonic()
+        self._position_near(anchor)
+        self.show()
+        self.raise_()
+        if self._timer is not None and not self._timer.isActive():
+            self._timer.start(max(16, int(1000 / self._animate_fps)))
+        self.update()
+
+    def _position_near(self, anchor: QWidget) -> None:
+        if anchor is None:
+            return
+        try:
+            g_tl = anchor.mapToGlobal(QPoint(0, 0))
+            aw, ah = anchor.width(), anchor.height()
+        except RuntimeError:
+            return
+        pw, ph = self.width(), self.height()
+        x = g_tl.x() + aw + 10
+        y = g_tl.y() + (ah - ph) // 2
+
+        scr = QApplication.screenAt(g_tl) or QApplication.primaryScreen()
+        if scr is not None:
+            sg = scr.availableGeometry()
+            if x + pw > sg.right() - 8:
+                x = g_tl.x() - pw - 10
+            if x < sg.left() + 8:
+                x = max(sg.left() + 8, min(sg.right() - pw - 8, g_tl.x()))
+                y = g_tl.y() - ph - 8
+            y = max(sg.top() + 8, min(sg.bottom() - ph - 8, y))
+        self.move(int(x), int(y))
+
+    def hide_preview(self) -> None:
+        if self._timer is not None:
+            self._timer.stop()
+        if self.isVisible():
+            self.hide()
+
+    def _on_tick(self) -> None:
+        if not self.isVisible():
+            if self._timer is not None:
+                self._timer.stop()
+            return
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        if self._current_index < 0:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setRenderHint(QPainter.TextAntialiasing, True)
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        elapsed = max(0.0, time.monotonic() - self._started_mono)
+        try:
+            self._render_fn(p, QRectF(3.0, 3.0, self.width() - 6.0, self.height() - 6.0), self._current_index, elapsed)
+        except Exception:
+            pass
+        p.end()
+
+
+class _ComboHoverPreviewFilter(QObject):
+    """監聽 QComboBox 懸停與展開選項高亮事件，移到選項上即刻浮出預覽。"""
+
+    def __init__(
+        self,
+        combo: QComboBox,
+        render_fn: Callable[[QPainter, QRectF, int, float], None],
+        size: Tuple[int, int] = (272, 118),
+        animate_fps: int = 0,
+    ):
+        super().__init__(combo)
+        self._combo = combo
+        self._popup = ComboHoverPreviewPopup(render_fn=render_fn, size=size, animate_fps=animate_fps)
+        self._pending: Optional[Tuple[int, QWidget]] = None
+        self._delay_timer = QTimer(self)
+        self._delay_timer.setSingleShot(True)
+        self._delay_timer.timeout.connect(self._show_pending)
+
+        combo.installEventFilter(self)
+        view = combo.view()
+        if view is not None:
+            view.installEventFilter(self)
+            vp = view.viewport()
+            if vp is not None:
+                vp.installEventFilter(self)
+        combo.highlighted.connect(self._on_highlighted)
+        combo.destroyed.connect(self._cleanup)
+
+    def _schedule(self, idx: int, anchor: QWidget, delay_ms: int) -> None:
+        if idx < 0:
+            return
+        self._pending = (idx, anchor)
+        if self._popup.isVisible() or delay_ms <= 0:
+            self._delay_timer.stop()
+            self._popup.show_for_index(idx, anchor)
+        else:
+            self._delay_timer.start(delay_ms)
+
+    def _show_pending(self) -> None:
+        if not self._pending:
+            return
+        idx, anchor = self._pending
+        try:
+            view = self._combo.view()
+            if not (self._combo.underMouse() or (view is not None and view.isVisible())):
+                self._pending = None
+                return
+            self._popup.show_for_index(idx, anchor)
+        except RuntimeError:
+            self._pending = None
+
+    def _cancel(self) -> None:
+        self._delay_timer.stop()
+        self._pending = None
+        try:
+            self._popup.hide_preview()
+        except RuntimeError:
+            pass
+
+    def _cleanup(self) -> None:
+        self._cancel()
+        try:
+            self._popup.close()
+        except RuntimeError:
+            pass
+
+    def _on_highlighted(self, index: int) -> None:
+        if index < 0:
+            return
+        view = self._combo.view()
+        anchor = view if (view is not None and view.isVisible()) else self._combo
+        self._schedule(index, anchor, delay_ms=110)
+
+    def eventFilter(self, obj, event) -> bool:
+        et = event.type()
+        if obj is self._combo:
+            if et == QEvent.Enter:
+                idx = self._combo.currentIndex()
+                if idx >= 0:
+                    self._schedule(idx, self._combo, delay_ms=420)
+            elif et == QEvent.Leave:
+                view = self._combo.view()
+                if view is None or not view.isVisible():
+                    self._cancel()
+            elif et in (QEvent.Hide, QEvent.Close):
+                self._cancel()
+        else:
+            if et in (QEvent.Hide, QEvent.Close):
+                self._cancel()
+            elif et == QEvent.Leave:
+                if not self._combo.underMouse():
+                    self._cancel()
+        return False
+
+
+def attach_combo_hover_preview(
+    combo: QComboBox,
+    render_fn: Callable[[QPainter, QRectF, int, float], None],
+    size: Tuple[int, int] = (272, 118),
+    animate_fps: int = 0,
+) -> _ComboHoverPreviewFilter:
+    """為任意 QComboBox 掛載滑鼠懸停／展開選項即時預覽浮窗。"""
+    helper = _ComboHoverPreviewFilter(combo, render_fn=render_fn, size=size, animate_fps=animate_fps)
+    combo._ytsc_hover_preview = helper
+    return helper
+
+
+def attach_frame_style_hover_preview(
+    combo: QComboBox,
+    get_colors_fn: Optional[Callable[[], dict]] = None,
+) -> _ComboHoverPreviewFilter:
+    """為展框版型 (FRAME_STYLE_OPTIONS) 下拉選單掛載即時展框樣式預覽浮窗。"""
+    if not (combo.toolTip() or "").strip():
+        combo.setToolTip("滑鼠停在此處或展開選項上即可即時預覽各展框版型外觀")
+
+    def _render(p: QPainter, rect: QRectF, idx: int, _elapsed: float) -> None:
+        code = str(combo.itemData(idx) or "ed_gallery")
+        label = str(combo.itemText(idx) or code)
+        cols = get_colors_fn() if callable(get_colors_fn) else {}
+        bg = str(cols.get("bg_color") or "#f2f1ef")
+        bd = str(cols.get("border_color") or "#c2bfba")
+        acc = str(cols.get("accent_color") or "#34597d")
+        ink = str(cols.get("text_color") or ("#f2efe8" if QColor(bg).lightness() < 128 else "#18181b"))
+        mut = str(cols.get("muted_color") or ("#9e9b93" if QColor(bg).lightness() < 128 else "#7a7772"))
+        fam = resolve_bundled_default_font()
+
+        p.fillRect(rect, QColor(20, 22, 28, 240))
+        p.setPen(QPen(QColor(186, 178, 166, 145), 1.0))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 4.0, 4.0)
+
+        p.setFont(QFont(fam, 8, QFont.Bold))
+        p.setPen(QColor("#b8b2a6"))
+        p.drawText(QRectF(rect.x() + 10, rect.y() + 5, rect.width() - 20, 16), Qt.AlignLeft | Qt.AlignVCenter, f"展框預覽 · {label}")
+
+        card_r = QRectF(rect.x() + 14, rect.y() + 26, rect.width() - 28, rect.height() - 36)
+        draw_jp_card_frame(
+            p,
+            card_r,
+            frame_style=code,
+            bg_color=bg,
+            bg_alpha=248,
+            border_color=bd,
+            border_width=1.2,
+            corner_radius=8.0 if code == "classic" else 0.0,
+            accent_color=acc,
+            title_tag="EXHIBITION",
+            compact=True,
+        )
+        p.setFont(QFont(fam, 11, QFont.Bold))
+        p.setPen(QColor(ink))
+        p.drawText(QRectF(card_r.x() + 18, card_r.y() + 18, card_r.width() - 36, 22), Qt.AlignLeft | Qt.AlignVCenter, "展框外框與排版預覽")
+        p.setFont(QFont(fam, 8))
+        p.setPen(QColor(mut))
+        p.drawText(QRectF(card_r.x() + 18, card_r.y() + 42, card_r.width() - 36, 18), Qt.AlignLeft | Qt.AlignVCenter, "點選即可立即套用至 OBS 浮窗")
+
+    return attach_combo_hover_preview(combo, render_fn=_render, size=(276, 122), animate_fps=0)

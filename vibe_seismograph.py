@@ -43,7 +43,12 @@ from PyQt5.QtWidgets import (
 
 from config import ICON_FILE
 from icons import get_duotone_icon, get_duotone_pixmap
-from preset_styles import FRAME_STYLE_OPTIONS, draw_jp_card_frame, resolve_bundled_default_font
+from preset_styles import (
+    FRAME_STYLE_OPTIONS,
+    attach_frame_style_hover_preview,
+    draw_jp_card_frame,
+    resolve_bundled_default_font,
+)
 from theme import (
     AMBER_BTN_STYLE,
     BG_CRUST,
@@ -560,6 +565,7 @@ class VibeSeismographDialog(QDialog):
         for code, lbl in FRAME_STYLE_OPTIONS:
             self.cmb_frame.addItem(lbl, code)
         self.cmb_frame.currentIndexChanged.connect(self._on_cfg_ui_changed)
+        attach_frame_style_hover_preview(self.cmb_frame, get_colors_fn=self.engine.cfg)
 
         row2.addWidget(self.chk_auto_bm)
         row2.addWidget(QLabel("觸發門檻："))

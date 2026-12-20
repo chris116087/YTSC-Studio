@@ -65,6 +65,7 @@ from icons import get_duotone_icon, get_duotone_pixmap, make_swatch_icon
 from preset_styles import (
     FRAME_STYLE_OPTIONS,
     StylePresetBar,
+    attach_frame_style_hover_preview,
     draw_jp_card_frame,
     get_default_preset_data,
 )
@@ -1927,6 +1928,7 @@ class CheckinManagerDialog(QDialog):
         for code, lbl in FRAME_STYLE_OPTIONS:
             self.cmb_frame_style.addItem(lbl, code)
         self.cmb_frame_style.currentIndexChanged.connect(self._on_style_ui_changed)
+        attach_frame_style_hover_preview(self.cmb_frame_style, get_colors_fn=self._cfg)
         r_mode.addWidget(QLabel("顯示模式："))
         r_mode.addWidget(self.cmb_disp_mode, 1)
         r_mode.addWidget(QLabel("版型："))

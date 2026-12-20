@@ -29,6 +29,7 @@ from icons import get_duotone_icon, get_duotone_pixmap
 from preset_styles import (
     FRAME_STYLE_OPTIONS,
     StylePresetBar,
+    attach_frame_style_hover_preview,
     draw_jp_card_frame,
     get_default_preset_data,
     resolve_preset_path,
@@ -1261,6 +1262,10 @@ class InteractiveToolDialog(QWidget):
         for f_code, f_lbl in FRAME_STYLE_OPTIONS:
             self.combo_frame_style.addItem(f_lbl, f_code)
         self.combo_frame_style.currentIndexChanged.connect(self._on_frame_style_changed)
+        attach_frame_style_hover_preview(
+            self.combo_frame_style,
+            get_colors_fn=lambda: get_interactive_style(self.main_app),
+        )
         stk_row.addWidget(self.combo_frame_style, 1)
 
         stk_row.addWidget(QLabel("裝飾貼紙："))

@@ -61,7 +61,13 @@ from PyQt5.QtWidgets import (
 
 from config import ICON_FILE
 from icons import get_duotone_icon, get_duotone_pixmap, make_swatch_icon
-from preset_styles import FRAME_STYLE_OPTIONS, draw_jp_card_frame, resolve_bundled_default_font
+from preset_styles import (
+    FRAME_STYLE_OPTIONS,
+    attach_combo_hover_preview,
+    attach_frame_style_hover_preview,
+    draw_jp_card_frame,
+    resolve_bundled_default_font,
+)
 from theme import (
     ACCENT_CYAN,
     ACCENT_YELLOW,
@@ -2060,7 +2066,9 @@ class WheelManagerDialog(QDialog):
 
         self.cmb_palette = QComboBox()
         self.cmb_palette.setFixedHeight(32)
+        self.cmb_palette.setToolTip("滑鼠停在選項上即可即時預覽該轉盤配色方案")
         self.cmb_palette.addItems(list(WHEEL_PALETTE_THEMES.keys()))
+        self._attach_palette_hover_preview(self.cmb_palette)
         btn_apply_pal = QPushButton("一鍵套用配色")
         btn_apply_pal.setFixedHeight(32)
         btn_apply_pal.setCursor(Qt.PointingHandCursor)
@@ -2226,6 +2234,7 @@ class WheelManagerDialog(QDialog):
         for code, lbl in FRAME_STYLE_OPTIONS:
             self.cmb_frame_style.addItem(lbl, code)
         self.cmb_frame_style.currentIndexChanged.connect(self._on_settings_changed)
+        attach_frame_style_hover_preview(self.cmb_frame_style, get_colors_fn=self._cfg)
         fr_row.addWidget(QLabel("展框版型："))
         fr_row.addWidget(self.cmb_frame_style, 1)
         anv.addLayout(fr_row)
@@ -2447,6 +2456,58 @@ class WheelManagerDialog(QDialog):
             it["weight"] = eq
         self.engine.save()
         self.load_cfg_to_ui()
+
+    def _attach_palette_hover_preview(self, cmb: QComboBox) -> None:
+        """為幸運轉盤配色下拉選單掛載迷你轉盤色環與色票預覽浮窗。"""
+        def _render(p: QPainter, rect: QRectF, idx: int, _elapsed: float) -> None:
+            pal_name = str(cmb.itemText(idx) or "")
+            cols = WHEEL_PALETTE_THEMES.get(pal_name) or next(iter(WHEEL_PALETTE_THEMES.values()))
+            fam = resolve_bundled_default_font()
+
+            p.fillRect(rect, QColor(20, 22, 28, 242))
+            p.setPen(QPen(QColor(186, 178, 166, 145), 1.0))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 4.0, 4.0)
+
+            p.setFont(QFont(fam, 8, QFont.Bold))
+            p.setPen(QColor("#b8b2a6"))
+            p.drawText(QRectF(rect.x() + 10, rect.y() + 6, rect.width() - 20, 16), Qt.AlignLeft | Qt.AlignVCenter, f"配色預覽 · {pal_name}")
+
+            # 左側迷你轉盤色環（對齊中間色環＋極細邊框視覺）
+            cx = rect.x() + 56.0
+            cy = rect.y() + 72.0
+            r_out = 36.0
+            r_in = 17.0
+            n = max(1, len(cols))
+            span = 360.0 / float(n)
+            outer_box = QRectF(cx - r_out, cy - r_out, r_out * 2, r_out * 2)
+            inner_box = QRectF(cx - r_in, cy - r_in, r_in * 2, r_in * 2)
+            for si, hex_c in enumerate(cols):
+                a0 = 90.0 - si * span
+                p.setPen(QPen(QColor(hex_c), 1.6))
+                p.setBrush(QColor(246, 245, 242) if si % 2 == 0 else QColor(235, 233, 228))
+                p.drawPie(outer_box, int(a0 * 16), int(-span * 16))
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(hex_c))
+                p.drawPie(inner_box, int(a0 * 16), int(-span * 16))
+            p.setBrush(QColor("#1e2028"))
+            p.setPen(QPen(QColor("#dcd8ce"), 1.0))
+            p.drawEllipse(QPointF(cx, cy), 6.5, 6.5)
+
+            # 右側 2×3 色票方塊
+            sx0 = rect.x() + 108.0
+            sy0 = rect.y() + 38.0
+            for ci, hex_c in enumerate(cols[:6]):
+                col_i = ci % 3
+                row_i = ci // 3
+                bx = sx0 + col_i * 48.0
+                by = sy0 + row_i * 36.0
+                sw_r = QRectF(bx, by, 40.0, 26.0)
+                p.setPen(QPen(QColor(255, 255, 255, 55), 0.9))
+                p.setBrush(QColor(hex_c))
+                p.drawRoundedRect(sw_r, 3.0, 3.0)
+
+        attach_combo_hover_preview(cmb, render_fn=_render, size=(266, 122), animate_fps=0)
 
     def _apply_selected_palette(self) -> None:
         items = self.engine.active_preset().get("items") or []

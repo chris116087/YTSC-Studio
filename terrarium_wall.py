@@ -44,7 +44,13 @@ from PyQt5.QtWidgets import (
 
 from config import ICON_FILE
 from icons import get_duotone_icon, get_duotone_pixmap
-from preset_styles import FRAME_STYLE_OPTIONS, draw_jp_card_frame, resolve_bundled_default_font
+from preset_styles import (
+    FRAME_STYLE_OPTIONS,
+    attach_combo_hover_preview,
+    attach_frame_style_hover_preview,
+    draw_jp_card_frame,
+    resolve_bundled_default_font,
+)
 from theme import (
     AMBER_BTN_STYLE,
     MAIN_STYLESHEET,
@@ -1241,6 +1247,7 @@ class TerrariumManagerDialog(QDialog):
         for code, lbl in FRAME_STYLE_OPTIONS:
             self.cmb_frame.addItem(lbl, code)
         self.cmb_frame.currentIndexChanged.connect(self._on_cfg_changed)
+        attach_frame_style_hover_preview(self.cmb_frame, get_colors_fn=self.engine.cfg)
         r3.addWidget(self.chk_kw)
         r3.addWidget(self.ed_kw)
         r3.addWidget(QLabel("展框版型："))
@@ -1316,10 +1323,11 @@ class TerrariumManagerDialog(QDialog):
                 cmb_m = QComboBox()
                 cmb_m.setFixedHeight(28)
                 cmb_m.setFixedWidth(122)
-                cmb_m.setToolTip("選擇此類別自訂貼圖在生態瓶中的活動方式")
+                cmb_m.setToolTip("滑鼠停在選項上即可即時觀看 60 FPS 貼圖活動預覽")
                 for m_code, m_lbl in SPRITE_MOTION_OPTIONS:
                     cmb_m.addItem(m_lbl, m_code)
                 cmb_m.currentIndexChanged.connect(self._on_cfg_changed)
+                self._attach_motion_hover_preview(cmb_m, slot_kind)
                 self._slot_motion_combos[slot_kind] = cmb_m
                 ar.addWidget(cmb_m)
 
@@ -1435,6 +1443,102 @@ class TerrariumManagerDialog(QDialog):
             self.btn_obs_toggle.setIcon(get_duotone_icon("play", 14, "green"))
             self.btn_obs_toggle.setProperty("_ytsc_dark_qss", SUCCESS_BTN_STYLE)
             self.btn_obs_toggle.setStyleSheet(remap_stylesheet_for_theme(SUCCESS_BTN_STYLE))
+
+    def _attach_motion_hover_preview(self, cmb: QComboBox, slot_kind: str) -> None:
+        """為生態瓶貼圖活動方式掛載 60 FPS 即時動態預覽小窗（使用實際自訂貼圖或可愛小人剪影示範）。"""
+        demo_sp = {
+            "viewer": "preview",
+            "kind": slot_kind,
+            "rx": 0.5,
+            "ry": 0.42,
+            "float_y": 0.42,
+            "lean": 0.0,
+            "phase": 0.0,
+            "speed": 1.6,
+            "walk_dir": 1.0,
+            "walk_speed": 0.14,
+            "pause_until": 0.0,
+            "next_idle_mono": time.monotonic() + 999.0,
+            "last_step_mono": time.monotonic(),
+        }
+        last_motion_holder = {"m": ""}
+
+        def _make_fallback_mascot() -> QPixmap:
+            pm = QPixmap(72, 72)
+            pm.fill(Qt.transparent)
+            qp = QPainter(pm)
+            qp.setRenderHint(QPainter.Antialiasing, True)
+            qp.setPen(QPen(QColor("#2c2529"), 2.4))
+            qp.setBrush(QColor("#e3a5b0"))
+            qp.drawEllipse(12, 12, 46, 42)
+            qp.drawLine(27, 54, 25, 65)
+            qp.drawLine(43, 54, 46, 65)
+            qp.setBrush(QColor("#2c2529"))
+            qp.drawEllipse(38, 27, 4, 4)
+            qp.drawEllipse(48, 27, 4, 4)
+            qp.end()
+            return pm
+
+        fallback_pix = _make_fallback_mascot()
+
+        def _render(p: QPainter, rect: QRectF, idx: int, _elapsed: float) -> None:
+            m_code = str(cmb.itemData(idx) or "default")
+            m_lbl = str(cmb.itemText(idx) or m_code)
+            now = time.monotonic()
+            if last_motion_holder["m"] != m_code:
+                last_motion_holder["m"] = m_code
+                demo_sp["rx"] = 0.28 if m_code in ("walk", "hop", "run", "float") else 0.50
+                demo_sp["walk_dir"] = 1.0
+                demo_sp["pause_until"] = 0.0
+                demo_sp["last_step_mono"] = now
+
+            fam = resolve_bundled_default_font()
+            p.fillRect(rect, QColor(20, 22, 28, 242))
+            p.setPen(QPen(QColor(186, 178, 166, 145), 1.0))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 4.0, 4.0)
+
+            p.setFont(QFont(fam, 8, QFont.Bold))
+            p.setPen(QColor("#b8b2a6"))
+            p.drawText(QRectF(rect.x() + 10, rect.y() + 5, rect.width() - 20, 16), Qt.AlignLeft | Qt.AlignVCenter, f"活動預覽 · {m_lbl}")
+
+            stage = QRectF(rect.x() + 10, rect.y() + 24, rect.width() - 20, rect.height() - 32)
+            p.save()
+            p.setClipRect(stage)
+            sky = QLinearGradient(stage.topLeft(), stage.bottomLeft())
+            sky.setColorAt(0.0, QColor("#f5f2e9"))
+            sky.setColorAt(1.0, QColor("#e7e4da"))
+            p.fillRect(stage, sky)
+            soil_y = stage.bottom() - 12.0
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#c7d1c6"))
+            p.drawRect(QRectF(stage.left(), soil_y - 2.0, stage.width(), stage.bottom() - soil_y + 2.0))
+
+            c = self.engine.cfg()
+            paths = [x for x in (c.get(f"custom_{slot_kind}_paths") or []) if isinstance(x, str) and os.path.isfile(x)]
+            pix = _load_terrarium_pixmap(paths[0]) if paths else None
+            if pix is None:
+                pix = fallback_pix
+            _draw_custom_sprite_with_motion(
+                p=p,
+                rect=stage,
+                soil_y=soil_y,
+                sc=0.88,
+                sp=demo_sp,
+                custom_pix=pix,
+                now=now,
+                ease=1.0,
+                total_scale=1.05,
+                motion=m_code,
+                is_dark=False,
+                is_exhibition=False,
+            )
+            p.restore()
+            p.setPen(QPen(QColor("#bdb7ab"), 0.9))
+            p.setBrush(Qt.NoBrush)
+            p.drawRect(stage)
+
+        attach_combo_hover_preview(cmb, render_fn=_render, size=(288, 140), animate_fps=60)
 
     def _toggle_obs(self) -> None:
         if self.main_app and hasattr(self.main_app, "toggle_terrarium_obs"):
