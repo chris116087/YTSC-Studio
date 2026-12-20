@@ -1,7 +1,7 @@
 import os
 import sys
 
-APP_VERSION = "1.0.2"
+APP_VERSION = "1.0.3"
 APP_EXE_NAME = "YTSC Studio.exe"
 
 # 內建預設自動更新來源（發版打包前填入其一，朋友打開軟體即可自動偵測並一鍵無痛更新）：

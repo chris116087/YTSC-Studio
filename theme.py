@@ -929,6 +929,28 @@ def _sync_item_view_foregrounds(view: QWidget, mode: str) -> None:
                 it.setForeground(QColor(theme_hex(str(saved), mode)))
 
 
+def _guard_no_hscroll(w: QWidget) -> None:
+    """全域防橫向拉軌保護：限制 QComboBox 不被長文字撐爆面板，並關閉一般 QScrollArea 橫向捲軸。"""
+    if w is None or w.property("_ytsc_allow_hscroll") or _is_obs_overlay_widget(w):
+        return
+    from PyQt5.QtWidgets import QComboBox, QScrollArea, QSizePolicy
+
+    if isinstance(w, QComboBox):
+        if w.sizeAdjustPolicy() != QComboBox.AdjustToMinimumContentsLengthWithIcon:
+            w.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        if w.minimumContentsLength() <= 0:
+            w.setMinimumContentsLength(8)
+    elif isinstance(w, QScrollArea):
+        if w.horizontalScrollBarPolicy() != Qt.ScrollBarAlwaysOff:
+            w.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        inner_w = w.widget()
+        if inner_w is not None and w.widgetResizable():
+            sp = inner_w.sizePolicy()
+            if sp.horizontalPolicy() not in (QSizePolicy.Ignored, QSizePolicy.Preferred, QSizePolicy.Expanding):
+                sp.setHorizontalPolicy(QSizePolicy.Preferred)
+                inner_w.setSizePolicy(sp)
+
+
 def apply_theme_to_widget(root_widget: QWidget, mode: Optional[str] = None, visible_only: bool = False) -> None:
     """高速遞迴套用深／淺主題至指定視窗及其子元件（批次暫停重繪＋支援隱藏分頁延遲同步）。"""
     global _APPLYING_THEME
@@ -955,25 +977,7 @@ def apply_theme_to_widget(root_widget: QWidget, mode: Optional[str] = None, visi
                 pass
         root_widget.setProperty("_ytsc_theme_synced", target)
 
-        from PyQt5.QtWidgets import QComboBox, QScrollArea, QSizePolicy, QStackedWidget
-
-        def _guard_no_hscroll(w: QWidget) -> None:
-            if w.property("_ytsc_allow_hscroll"):
-                return
-            if isinstance(w, QComboBox):
-                if w.sizeAdjustPolicy() != QComboBox.AdjustToMinimumContentsLengthWithIcon:
-                    w.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-                if w.minimumContentsLength() <= 0:
-                    w.setMinimumContentsLength(8)
-            elif isinstance(w, QScrollArea):
-                if w.horizontalScrollBarPolicy() != Qt.ScrollBarAlwaysOff:
-                    w.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-                inner_w = w.widget()
-                if inner_w is not None and w.widgetResizable():
-                    sp = inner_w.sizePolicy()
-                    if sp.horizontalPolicy() not in (QSizePolicy.Ignored, QSizePolicy.Preferred, QSizePolicy.Expanding):
-                        sp.setHorizontalPolicy(QSizePolicy.Preferred)
-                        inner_w.setSizePolicy(sp)
+        from PyQt5.QtWidgets import QStackedWidget
 
         _guard_no_hscroll(root_widget)
 
@@ -1039,6 +1043,7 @@ class _AutoThemeEventFilter(QObject):
         et = event.type()
         if et == QEvent.Show and isinstance(obj, QWidget):
             if not _is_obs_overlay_widget(obj):
+                _guard_no_hscroll(obj)
                 synced = obj.property("_ytsc_theme_synced")
                 if synced == "dirty":
                     apply_theme_to_widget(obj, _CURRENT_UI_THEME, visible_only=False)
