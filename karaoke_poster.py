@@ -381,17 +381,18 @@ class KaraokeSetlistPosterDialog(QDialog):
         ctrl2.addWidget(self.footer_in, 1)
         root.addLayout(ctrl2)
 
-        # 海報捲動預覽區
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setStyleSheet(
+        # 海報捲動預覽區（自動貼合視窗寬度，絕無橫向拉軌）
+        self._preview_scroll = QScrollArea()
+        self._preview_scroll.setWidgetResizable(True)
+        self._preview_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self._preview_scroll.setStyleSheet(
             f"QScrollArea {{ background-color: {BG_CRUST}; border: 1px solid {BORDER_SUBTLE}; border-radius: 10px; }}"
         )
         self.preview_lbl = QLabel()
-        self.preview_lbl.setAlignment(Qt.AlignCenter)
+        self.preview_lbl.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
         self.preview_lbl.setStyleSheet("background: transparent; padding: 12px;")
-        scroll.setWidget(self.preview_lbl)
-        root.addWidget(scroll, 1)
+        self._preview_scroll.setWidget(self.preview_lbl)
+        root.addWidget(self._preview_scroll, 1)
 
         # 底部動作列
         btns = QHBoxLayout()
@@ -424,6 +425,18 @@ class KaraokeSetlistPosterDialog(QDialog):
 
         self.refresh_preview()
 
+    def _update_preview_pixmap(self) -> None:
+        if self._pixmap is None:
+            return
+        vp_w = self._preview_scroll.viewport().width() if hasattr(self, "_preview_scroll") else 710
+        target_w = max(320, min(900, (vp_w - 32) if vp_w > 120 else 710))
+        scaled = self._pixmap.scaledToWidth(target_w, Qt.SmoothTransformation)
+        self.preview_lbl.setPixmap(scaled)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._update_preview_pixmap()
+
     def refresh_preview(self) -> None:
         self._pixmap = render_karaoke_setlist_poster(
             entries=self.entries,
@@ -432,8 +445,7 @@ class KaraokeSetlistPosterDialog(QDialog):
             thumb_path=self.thumb_path,
             theme_key=self.theme_cmb.currentData() or "starlight",
         )
-        scaled = self._pixmap.scaledToWidth(710, Qt.SmoothTransformation)
-        self.preview_lbl.setPixmap(scaled)
+        self._update_preview_pixmap()
 
     def _copy_to_clipboard(self) -> None:
         if self._pixmap is None:

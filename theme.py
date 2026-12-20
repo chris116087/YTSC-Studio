@@ -955,7 +955,27 @@ def apply_theme_to_widget(root_widget: QWidget, mode: Optional[str] = None, visi
                 pass
         root_widget.setProperty("_ytsc_theme_synced", target)
 
-        from PyQt5.QtWidgets import QStackedWidget
+        from PyQt5.QtWidgets import QComboBox, QScrollArea, QSizePolicy, QStackedWidget
+
+        def _guard_no_hscroll(w: QWidget) -> None:
+            if w.property("_ytsc_allow_hscroll"):
+                return
+            if isinstance(w, QComboBox):
+                if w.sizeAdjustPolicy() != QComboBox.AdjustToMinimumContentsLengthWithIcon:
+                    w.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+                if w.minimumContentsLength() <= 0:
+                    w.setMinimumContentsLength(8)
+            elif isinstance(w, QScrollArea):
+                if w.horizontalScrollBarPolicy() != Qt.ScrollBarAlwaysOff:
+                    w.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+                inner_w = w.widget()
+                if inner_w is not None and w.widgetResizable():
+                    sp = inner_w.sizePolicy()
+                    if sp.horizontalPolicy() not in (QSizePolicy.Ignored, QSizePolicy.Preferred, QSizePolicy.Expanding):
+                        sp.setHorizontalPolicy(QSizePolicy.Preferred)
+                        inner_w.setSizePolicy(sp)
+
+        _guard_no_hscroll(root_widget)
 
         # 以顯式堆疊深度優先遍歷：遇到 QStackedWidget 的隱藏分頁可標記延遲同步，切頁瞬間再補套用
         stack = list(root_widget.children())
@@ -969,6 +989,8 @@ def apply_theme_to_widget(root_widget: QWidget, mode: Optional[str] = None, visi
                 if stk.currentWidget() is not obj:
                     obj.setProperty("_ytsc_theme_synced", "dirty")
                     continue
+
+            _guard_no_hscroll(obj)
 
             if hasattr(obj, "_hover_glow_filter") and obj._hover_glow_filter is not None:
                 try:

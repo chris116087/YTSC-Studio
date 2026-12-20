@@ -114,7 +114,7 @@ _STOPWORDS = frozenset({
     "w24", "h24", "w48", "h48", "png", "jpg", "webp", "gif",
 })
 
-_EMOTE_URL_RE = re.compile(r"\[\[EMOJI:(https?://[^\]\s]+)\]\]", re.IGNORECASE)
+_EMOTE_URL_RE = re.compile(r"\[\[EMOJI:(https?://[^\]|\s]+)(?:\|[^\]]*)?\]\]", re.IGNORECASE)
 _EMOTE_STRIP_RE = re.compile(r"\[\[EMOJI:[^\]]*\]\]|\[EMOJI[^\]]*\]|:[^:\s]{1,40}:|https?://\S+", re.IGNORECASE)
 _HEADLINE_EMOJI_RE = re.compile(r"[\U00010000-\U0010ffff\u2600-\u27bf\ufe0f]+")
 _TRAILING_TAG_RE = re.compile(r"(?:\s+#\S+)+$")
@@ -147,32 +147,45 @@ def _extract_buzzwords(messages: List[str], top_k: int = 5) -> List[Tuple[str, i
     return cnt.most_common(top_k)
 
 
+def _hd_emote_url(url: str) -> str:
+    """將 YouTube 24px 小貼圖網址升級為 96px 高畫質版（供報紙印刷清晰呈現）。"""
+    if "=w24-h24" in url:
+        return url.replace("=w24-h24", "=w96-h96")
+    if "=w48-h48" in url:
+        return url.replace("=w48-h48", "=w96-h96")
+    return url
+
+
 def _cached_media_path(url: str) -> Optional[str]:
-    """檢查遠端圖片是否已有本地快取（先找 emotes_cache 根目錄，再找 newspaper_media 子目錄）。"""
+    """檢查遠端圖片是否已有本地快取（優先取 96px 高清快取，次取 emotes_cache 既有快取）。"""
     if not url or not str(url).startswith(("http://", "https://")):
         return None
-    h = hashlib.md5(url.encode("utf-8")).hexdigest()
-    p1 = os.path.join(EMOTE_CACHE_DIR, f"{h}.png")
-    if os.path.isfile(p1) and os.path.getsize(p1) > 64:
-        return p1
-    p2 = os.path.join(_NEWSPAPER_MEDIA_DIR, f"{h}.img")
-    if os.path.isfile(p2) and os.path.getsize(p2) > 64:
-        return p2
+    hd_u = _hd_emote_url(url)
+    for cand in ((hd_u, url) if hd_u != url else (url,)):
+        h = hashlib.md5(cand.encode("utf-8")).hexdigest()
+        p2 = os.path.join(_NEWSPAPER_MEDIA_DIR, f"{h}.img")
+        if os.path.isfile(p2) and os.path.getsize(p2) > 64:
+            return p2
+        p1 = os.path.join(EMOTE_CACHE_DIR, f"{h}.png")
+        if os.path.isfile(p1) and os.path.getsize(p1) > 64:
+            return p1
     return None
 
 
 def _download_media_to_cache(url: str) -> Optional[str]:
-    """同步下載圖片至本地快取（僅供背景執行緒呼叫）。"""
-    existing = _cached_media_path(url)
-    if existing:
-        return existing
+    """同步下載圖片至本地快取（僅供背景執行緒呼叫；貼圖自動優先抓 96px 高畫質）。"""
     if not url or not str(url).startswith(("http://", "https://")):
         return None
+    dl_url = _hd_emote_url(url)
+    h = hashlib.md5(dl_url.encode("utf-8")).hexdigest()
+    dst = os.path.join(_NEWSPAPER_MEDIA_DIR, f"{h}.img")
+    if os.path.isfile(dst) and os.path.getsize(dst) > 64:
+        return dst
     try:
         os.makedirs(_NEWSPAPER_MEDIA_DIR, exist_ok=True)
-        h = hashlib.md5(url.encode("utf-8")).hexdigest()
-        dst = os.path.join(_NEWSPAPER_MEDIA_DIR, f"{h}.img")
-        resp = get_http_session().get(url, timeout=6)
+        resp = get_http_session().get(dl_url, timeout=6)
+        if (resp.status_code != 200 or not resp.content or len(resp.content) <= 64) and dl_url != url:
+            resp = get_http_session().get(url, timeout=6)
         if resp.status_code == 200 and resp.content and len(resp.content) > 64:
             tmp = dst + ".tmp"
             with open(tmp, "wb") as f:
@@ -181,7 +194,7 @@ def _download_media_to_cache(url: str) -> Optional[str]:
             return dst
     except Exception:
         pass
-    return None
+    return _cached_media_path(url)
 
 
 def _load_pixmap_source(src: str) -> Optional[QPixmap]:
@@ -1580,7 +1593,7 @@ class StreamNewspaperDialog(QDialog):
         self.setWindowTitle("《實況日報》— 下播報紙頭版產生器")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
-        self.resize(1020, 780)
+        self.resize(1060, 800)
         self.setMinimumSize(860, 640)
         self.setStyleSheet(MAIN_STYLESHEET)
 
@@ -1595,9 +1608,9 @@ class StreamNewspaperDialog(QDialog):
         root.setContentsMargins(16, 14, 16, 14)
         root.setSpacing(14)
 
-        # === 左側：報紙編輯控制欄 ===
+        # === 左側：報紙編輯控制欄（嚴格鎖定無橫向捲軸，精簡排版一點開就能全部看到）===
         left = QVBoxLayout()
-        left.setSpacing(10)
+        left.setSpacing(8)
 
         hdr = QHBoxLayout()
         hdr.setSpacing(8)
@@ -1612,17 +1625,23 @@ class StreamNewspaperDialog(QDialog):
 
         left_scroll = QScrollArea()
         left_scroll.setWidgetResizable(True)
+        left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         left_scroll.setFrameShape(QScrollArea.NoFrame)
         left_scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
 
         card = make_card_frame()
         cv = QVBoxLayout(card)
-        cv.setContentsMargins(14, 12, 14, 12)
-        cv.setSpacing(8)
+        cv.setContentsMargins(12, 10, 12, 10)
+        cv.setSpacing(6)
+
+        def _setup_combo(cmb: QComboBox) -> QComboBox:
+            cmb.setFixedHeight(28)
+            cmb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            cmb.setMinimumContentsLength(8)
+            return cmb
 
         cv.addWidget(QLabel("資料來源場次："))
-        self.cmb_session = QComboBox()
-        self.cmb_session.setFixedHeight(30)
+        self.cmb_session = _setup_combo(QComboBox())
         self.cmb_session.addItem("本場即時資料", "")
         db = getattr(self.main_app, "audience_db", None)
         if db is not None:
@@ -1638,16 +1657,14 @@ class StreamNewspaperDialog(QDialog):
         cv.addWidget(self.cmb_session)
 
         cv.addWidget(QLabel("報紙紙感版型："))
-        self.cmb_edition = QComboBox()
-        self.cmb_edition.setFixedHeight(30)
+        self.cmb_edition = _setup_combo(QComboBox())
         for k, meta in NEWSPAPER_EDITIONS.items():
             self.cmb_edition.addItem(meta["label"], k)
         self.cmb_edition.currentIndexChanged.connect(self._on_edition_changed)
         cv.addWidget(self.cmb_edition)
 
         cv.addWidget(QLabel("圖片印刷風格（照片 / 貼圖 / 頭像）："))
-        self.cmb_photo_style = QComboBox()
-        self.cmb_photo_style.setFixedHeight(30)
+        self.cmb_photo_style = _setup_combo(QComboBox())
         for k, lbl in PHOTO_STYLE_MODES.items():
             self.cmb_photo_style.addItem(lbl, k)
         self.cmb_photo_style.currentIndexChanged.connect(self._on_photo_style_changed)
@@ -1657,15 +1674,15 @@ class StreamNewspaperDialog(QDialog):
         photo_row = QHBoxLayout()
         photo_row.setSpacing(6)
         btn_pick_photo = QPushButton(" 更換頭版照片")
-        btn_pick_photo.setIcon(get_duotone_icon("upload", 14, "cyan"))
-        btn_pick_photo.setFixedHeight(30)
+        btn_pick_photo.setIcon(get_duotone_icon("upload", 13, "cyan"))
+        btn_pick_photo.setFixedHeight(28)
         btn_pick_photo.setCursor(Qt.PointingHandCursor)
         btn_pick_photo.clicked.connect(self._pick_hero_photo)
         photo_row.addWidget(btn_pick_photo, 1)
 
         btn_reset_photo = QPushButton(" 恢復封面")
-        btn_reset_photo.setIcon(get_duotone_icon("refresh", 13, "amber"))
-        btn_reset_photo.setFixedHeight(30)
+        btn_reset_photo.setIcon(get_duotone_icon("refresh", 12, "amber"))
+        btn_reset_photo.setFixedHeight(28)
         btn_reset_photo.setCursor(Qt.PointingHandCursor)
         btn_reset_photo.clicked.connect(self._reset_hero_photo)
         photo_row.addWidget(btn_reset_photo)
@@ -1673,37 +1690,47 @@ class StreamNewspaperDialog(QDialog):
 
         cv.addWidget(QLabel("頭版照片圖說："))
         self.ed_caption = QLineEdit()
-        self.ed_caption.setFixedHeight(28)
+        self.ed_caption.setFixedHeight(30)
         self.ed_caption.textChanged.connect(self._on_text_edited)
         cv.addWidget(self.ed_caption)
 
-        cv.addWidget(QLabel("報紙刊名："))
+        # 報紙刊名＋刊號合併為一列，精省空間免捲動
+        name_row = QHBoxLayout()
+        name_row.setSpacing(6)
+        c_nm = QVBoxLayout()
+        c_nm.setSpacing(3)
+        c_nm.addWidget(QLabel("報紙刊名："))
         self.ed_paper = QLineEdit()
-        self.ed_paper.setFixedHeight(28)
+        self.ed_paper.setFixedHeight(30)
         self.ed_paper.textChanged.connect(self._on_text_edited)
-        cv.addWidget(self.ed_paper)
-
-        cv.addWidget(QLabel("刊號："))
+        c_nm.addWidget(self.ed_paper)
+        c_is = QVBoxLayout()
+        c_is.setSpacing(3)
+        c_is.addWidget(QLabel("刊號："))
         self.ed_issue = QLineEdit()
-        self.ed_issue.setFixedHeight(28)
+        self.ed_issue.setFixedHeight(30)
+        self.ed_issue.setFixedWidth(96)
         self.ed_issue.textChanged.connect(self._on_text_edited)
-        cv.addWidget(self.ed_issue)
+        c_is.addWidget(self.ed_issue)
+        name_row.addLayout(c_nm, 1)
+        name_row.addLayout(c_is)
+        cv.addLayout(name_row)
 
         cv.addWidget(QLabel("頭版大標："))
         self.ed_headline = QLineEdit()
-        self.ed_headline.setFixedHeight(28)
+        self.ed_headline.setFixedHeight(30)
         self.ed_headline.textChanged.connect(self._on_text_edited)
         cv.addWidget(self.ed_headline)
 
         cv.addWidget(QLabel("副標題："))
         self.ed_subhead = QLineEdit()
-        self.ed_subhead.setFixedHeight(28)
+        self.ed_subhead.setFixedHeight(30)
         self.ed_subhead.textChanged.connect(self._on_text_edited)
         cv.addWidget(self.ed_subhead)
 
         btn_demo = QPushButton(" 載入範例頭版")
-        btn_demo.setIcon(get_duotone_icon("sparkle", 14, "purple"))
-        btn_demo.setFixedHeight(30)
+        btn_demo.setIcon(get_duotone_icon("sparkle", 13, "purple"))
+        btn_demo.setFixedHeight(28)
         btn_demo.setCursor(Qt.PointingHandCursor)
         btn_demo.clicked.connect(self._load_demo)
         cv.addWidget(btn_demo)
@@ -1719,7 +1746,7 @@ class StreamNewspaperDialog(QDialog):
 
         btn_copy = QPushButton(" 複製報紙圖片至剪貼簿")
         btn_copy.setIcon(get_duotone_icon("copy", 15, "blue"))
-        btn_copy.setFixedHeight(36)
+        btn_copy.setFixedHeight(35)
         btn_copy.setCursor(Qt.PointingHandCursor)
         btn_copy.setStyleSheet(PRIMARY_BTN_STYLE)
         btn_copy.clicked.connect(self._copy_image)
@@ -1727,26 +1754,27 @@ class StreamNewspaperDialog(QDialog):
 
         btn_save = QPushButton(" 匯出高解析 PNG")
         btn_save.setIcon(get_duotone_icon("download", 15, "green"))
-        btn_save.setFixedHeight(38)
+        btn_save.setFixedHeight(37)
         btn_save.setCursor(Qt.PointingHandCursor)
         btn_save.setStyleSheet(SUCCESS_BTN_STYLE)
         btn_save.clicked.connect(self._export_png)
         left.addWidget(btn_save)
 
         left_w = QWidget()
-        left_w.setFixedWidth(315)
+        left_w.setFixedWidth(330)
         left_w.setLayout(left)
         root.addWidget(left_w)
 
-        # === 右側：即時報紙頭版預覽 ===
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setStyleSheet(f"QScrollArea {{ border: 1px solid {BORDER_SUBTLE}; background: transparent; }}")
+        # === 右側：自適應寬度報紙頭版預覽（絕無橫向拉軌）===
+        self._preview_scroll = QScrollArea()
+        self._preview_scroll.setWidgetResizable(True)
+        self._preview_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self._preview_scroll.setStyleSheet(f"QScrollArea {{ border: 1px solid {BORDER_SUBTLE}; background: transparent; }}")
         self.lbl_preview = QLabel()
-        self.lbl_preview.setAlignment(Qt.AlignCenter)
+        self.lbl_preview.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
         self.lbl_preview.setProperty("_ytsc_skip_theme", True)
-        scroll.setWidget(self.lbl_preview)
-        root.addWidget(scroll, 1)
+        self._preview_scroll.setWidget(self.lbl_preview)
+        root.addWidget(self._preview_scroll, 1)
 
     def _sync_inputs_from_data(self) -> None:
         self._syncing = True
@@ -1831,14 +1859,25 @@ class StreamNewspaperDialog(QDialog):
         self._sync_inputs_from_data()
         self._refresh_preview()
 
+    def _update_preview_pixmap(self) -> None:
+        if self._rendered_pix is None:
+            return
+        vp_w = self._preview_scroll.viewport().width() if hasattr(self, "_preview_scroll") else 640
+        target_w = max(360, min(900, (vp_w - 22) if vp_w > 120 else 640))
+        scaled = self._rendered_pix.scaledToWidth(target_w, Qt.SmoothTransformation)
+        self.lbl_preview.setPixmap(scaled)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._update_preview_pixmap()
+
     def _refresh_preview(self) -> None:
         self._rendered_pix = render_newspaper_pixmap(
             self._data,
             edition_key=self._edition,
             photo_style=self._photo_style,
         )
-        scaled = self._rendered_pix.scaledToWidth(630, Qt.SmoothTransformation)
-        self.lbl_preview.setPixmap(scaled)
+        self._update_preview_pixmap()
 
     def _copy_image(self) -> None:
         if self._rendered_pix is None:
