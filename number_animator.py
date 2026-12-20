@@ -8,16 +8,16 @@ from PyQt5.QtGui import QColor, QFont, QFontMetrics, QPainter
 from PyQt5.QtWidgets import QLabel
 
 ANIM_STYLE_OPTIONS = [
-    ("roll", "🎰 滾輪翻轉"),
-    ("bounce", "✨ 彈跳縮放 (+飄字)"),
-    ("count", "🔢 數字跳動累加"),
-    ("none", "⏹️ 關閉動畫"),
+    ("roll", "滾輪翻轉"),
+    ("bounce", "彈跳縮放 (+飄字)"),
+    ("count", "數字跳動累加"),
+    ("none", "關閉動畫"),
 ]
 
 ANIM_STYLE_DURATIONS = {
-    "roll": 0.42,
-    "bounce": 0.50,
-    "count": 0.55,
+    "roll": 0.46,
+    "bounce": 0.54,
+    "count": 0.52,
     "none": 0.0,
 }
 
@@ -69,10 +69,29 @@ class AnimatedNumberState:
 
         # 若連續快速觸發（例如聊天室刷早安），從當前視覺數值無縫銜接
         if force_replay:
-            self.old_value = max(0, new_val - max(1, abs(self.delta) or 1))
+            if style == "count":
+                step = max(5, abs(self.delta) or 5)
+            else:
+                step = max(1, abs(self.delta) or 1)
+            if new_val > 0:
+                self.old_value = max(0, new_val - step)
+                self.target_value = new_val
+            else:
+                # 當計數為 0 時預覽，改以虛擬增量示範跳動／翻轉效果（結束後自動回到 0）
+                self.old_value = 0
+                self.target_value = step
+                self._replay_snap_back = 0
+                self.delta = self.target_value - self.old_value
+                self.duration = dur
+                self.start_time = time.monotonic()
+                self.progress = 0.0
+                self.is_animating = True
+                return True
         else:
+            self._replay_snap_back = None
             self.old_value = int(round(self.current_float)) if style == "count" else self.target_value
 
+        self._replay_snap_back = None
         self.target_value = new_val
         self.delta = self.target_value - self.old_value
         self.duration = dur
@@ -87,6 +106,10 @@ class AnimatedNumberState:
             return False
         elapsed = time.monotonic() - self.start_time
         if elapsed >= self.duration:
+            snap = getattr(self, "_replay_snap_back", None)
+            if snap is not None:
+                self.target_value = int(snap)
+                self._replay_snap_back = None
             self.progress = 1.0
             self.current_float = float(self.target_value)
             self.old_value = self.target_value
@@ -158,18 +181,60 @@ def draw_animated_number(
     t = state.progress
 
     # ==========================================================
-    # 風格 1：🔢 數字跳動累加 (count)
+    # 風格 1：數字跳動累加 (count) — 數字累加同時帶俐落向上跳躍與柔和微亮強調，即使 +1 也清晰可見
     # ==========================================================
     if style == "count":
         cur_num_str = _format_num(state.display_int(), use_commas)
-        full_text = f"{prefix}{cur_num_str}{suffix}"
-        align = Qt.AlignCenter if align_center else (Qt.AlignLeft | Qt.AlignVCenter)
-        _draw_text_with_shadow(painter, rect, align, full_text, text_color, enable_shadow)
+        pre_w = fm.horizontalAdvance(prefix)
+        num_w = fm.horizontalAdvance(cur_num_str)
+        suf_w = fm.horizontalAdvance(suffix)
+        total_w = pre_w + num_w + suf_w
+
+        start_x = rect.x() + (rect.width() - total_w) / 2.0 if align_center else rect.x()
+        base_y = rect.y() + (rect.height() - line_h) / 2.0
+
+        if prefix:
+            _draw_text_with_shadow(
+                painter, QRectF(start_x, base_y, pre_w + 4, line_h), Qt.AlignLeft | Qt.AlignVCenter, prefix, text_color, enable_shadow
+            )
+        if suffix:
+            _draw_text_with_shadow(
+                painter,
+                QRectF(start_x + pre_w + num_w, base_y, suf_w + 4, line_h),
+                Qt.AlignLeft | Qt.AlignVCenter,
+                suffix,
+                text_color,
+                enable_shadow,
+            )
+
+        # 阻尼彈跳弧線：起跳明確、落地回彈俐落（無論 +1 或 +100 都明顯跳動）
+        hop_env = math.sin(math.pi * min(1.0, t * 1.15)) if t < 0.87 else -0.18 * math.sin(math.pi * (t - 0.87) / 0.13)
+        jump_px = max(7.0, line_h * 0.28) * hop_env
+        stretch_y = 1.0 + 0.10 * max(0.0, hop_env)
+        squash_x = 1.0 - 0.04 * max(0.0, hop_env)
+
+        # 跳動瞬間微幅提亮數字顏色增加視覺回饋
+        flash = max(0.0, 1.0 - t * 1.6)
+        num_col = QColor(
+            min(255, int(text_color.red() + (255 - text_color.red()) * 0.28 * flash)),
+            min(255, int(text_color.green() + (255 - text_color.green()) * 0.28 * flash)),
+            min(255, int(text_color.blue() + (255 - text_color.blue()) * 0.20 * flash)),
+            text_color.alpha(),
+        )
+
+        cx = start_x + pre_w + num_w * 0.5
+        cy = base_y + line_h * 0.5 - jump_px
+        painter.save()
+        painter.translate(cx, cy)
+        painter.scale(squash_x, stretch_y)
+        num_rect = QRectF(-num_w * 0.5, -line_h * 0.5, num_w + 6, line_h)
+        _draw_text_with_shadow(painter, num_rect, Qt.AlignLeft | Qt.AlignVCenter, cur_num_str, num_col, enable_shadow)
+        painter.restore()
         painter.restore()
         return
 
     # ==========================================================
-    # 風格 2：✨ 彈跳縮放 + 飄出 +delta 特效 (bounce)
+    # 風格 2：彈跳縮放 + 飄出 +delta 特效 (bounce)
     # ==========================================================
     if style == "bounce":
         num_str = _format_num(state.target_value, use_commas)
@@ -233,7 +298,7 @@ def draw_animated_number(
         return
 
     # ==========================================================
-    # 風格 3：🎰 逐位數滾輪翻轉 (roll / Odometer)
+    # 風格 3：逐位數滾輪翻轉 (roll / Odometer)
     # ==========================================================
     old_str = _format_num(state.old_value, use_commas)
     new_str = _format_num(state.target_value, use_commas)

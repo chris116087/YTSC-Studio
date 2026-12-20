@@ -311,10 +311,10 @@ class OBSKeywordCounterWindow(QWidget):
 
     def contextMenuEvent(self, event) -> None:
         menu = QMenu(self)
-        act_plus = menu.addAction("➕ 計數 +1 測試")
-        act_reset = menu.addAction("🧹 歸零計數器")
+        act_plus = menu.addAction("計數 +1 測試")
+        act_reset = menu.addAction("歸零計數器")
         menu.addSeparator()
-        act_close = menu.addAction("❌ 關閉計數器視窗")
+        act_close = menu.addAction("關閉計數器視窗")
         chosen = menu.exec_(event.globalPos())
         if chosen == act_plus:
             kw = get_kw_cfg(self.main_app)
@@ -645,11 +645,21 @@ class KeywordCounterSettingsDialog(QWidget):
         for key, label in ANIM_STYLE_OPTIONS:
             self.combo_anim_style.addItem(label, key)
         self.combo_anim_style.currentIndexChanged.connect(self.on_anim_style_changed)
+
+        btn_preview_anim = QPushButton(" 預覽動畫")
+        btn_preview_anim.setIcon(get_duotone_icon("play", 13, "cyan"))
+        btn_preview_anim.setIconSize(QSize(13, 13))
+        btn_preview_anim.setFixedHeight(32)
+        btn_preview_anim.setCursor(Qt.PointingHandCursor)
+        btn_preview_anim.setToolTip("在上方即時預覽區播放一次目前選擇的數字跳動動畫（不會改變實際計數）")
+        btn_preview_anim.clicked.connect(self.preview_current_animation)
+
         r_cnt.addWidget(lbl_cnt)
         r_cnt.addWidget(self.spin_count)
         r_cnt.addSpacing(8)
         r_cnt.addWidget(lbl_anim)
         r_cnt.addWidget(self.combo_anim_style, 1)
+        r_cnt.addWidget(btn_preview_anim)
         cb_v.addLayout(r_cnt)
         t1_v.addWidget(c_basic)
 
@@ -908,7 +918,7 @@ class KeywordCounterSettingsDialog(QWidget):
     def delete_style(self) -> None:
         kw_list = get_kw_list(self.main_app)
         if len(kw_list) <= 1:
-            self.main_app.show_toast("⚠️ 至少需要保留一個計數器樣式！")
+            self.main_app.show_toast("至少需要保留一個計數器樣式")
             return
         idx = self.style_list.currentRow()
         if 0 <= idx < len(kw_list):
@@ -996,14 +1006,35 @@ class KeywordCounterSettingsDialog(QWidget):
         self.is_loading = False
         self.refresh_sticker_list()
 
+    def preview_current_animation(self) -> None:
+        if not self.current_kw:
+            return
+        style = self.combo_anim_style.currentData() or "roll"
+        if style == "none":
+            if hasattr(self.main_app, "show_toast"):
+                self.main_app.show_toast("目前已選擇「關閉動畫」，請改選其他動畫風格即可預覽")
+            return
+        self.preview.trigger_count_animation(
+            int(self.current_kw.get("count", 0) or 0),
+            style=style,
+            force_replay=True,
+        )
+
     def on_anim_style_changed(self) -> None:
         if self.is_loading or not self.current_kw:
             return
         style = self.combo_anim_style.currentData() or "roll"
         self.current_kw["anim_style"] = style
         self.main_app.save_config()
-        # 切換動畫風格時立刻在預覽區示範一次動畫效果
-        self.preview.trigger_count_animation(self.current_kw.get("count", 0), style=style, force_replay=True)
+        # 切換動畫風格時立刻在預覽區示範一次動畫效果（即使計數為 0 也能完整看到跳動／翻轉）
+        if style != "none":
+            self.preview.trigger_count_animation(
+                int(self.current_kw.get("count", 0) or 0),
+                style=style,
+                force_replay=True,
+            )
+        else:
+            self.preview.reset_anim_snap(int(self.current_kw.get("count", 0) or 0))
 
     def save_from_ui(self) -> None:
         if self.is_loading or not self.current_kw:
@@ -1078,7 +1109,7 @@ class KeywordCounterSettingsDialog(QWidget):
         self.spin_count.setValue(0)
         if hasattr(self.main_app, "kw_counted_viewers"):
             self.main_app.kw_counted_viewers.clear()
-        self.main_app.show_toast("🔄 計數已歸零重置！")
+        self.main_app.show_toast("計數已歸零重置")
 
     def pick_bg_image(self) -> None:
         p, _ = QFileDialog.getOpenFileName(self, "選擇背景圖片", "", "Images (*.png *.jpg *.jpeg *.webp)")
