@@ -561,7 +561,7 @@ class OBSProgressBarWindow(QWidget):
     def __init__(self, main_app):
         super().__init__()
         self.main_app = main_app
-        self.setWindowTitle("OBS_Donation_ProgressBar")
+        self.setWindowTitle("[OBS 畫面] 目標進度條")
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WA_NoSystemBackground, True)
@@ -829,7 +829,7 @@ class ProgressBarSettingsDialog(QWidget):
     def __init__(self, main_app):
         super().__init__()
         self.main_app = main_app
-        self.setWindowTitle("目標進度條工作室 (Donation Goals Studio)")
+        self.setWindowTitle("[設定] 目標進度條工作室")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
         self.resize(1020, 780)

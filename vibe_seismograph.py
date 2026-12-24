@@ -291,7 +291,7 @@ class OBSVibeSeismographWindow(QWidget):
         self.engine = engine
         self._drag_pos: Optional[QPoint] = None
 
-        self.setWindowTitle("OBS 情緒心電圖")
+        self.setWindowTitle("[OBS 畫面] 直播情緒心電圖")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
@@ -466,7 +466,7 @@ class VibeSeismographDialog(QDialog):
         self.main_app = main_app
         self.engine = engine
 
-        self.setWindowTitle("直播情緒心電圖與精華剪輯時間軸")
+        self.setWindowTitle("[設定] 直播情緒心電圖與精華時間軸")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
         self.resize(760, 580)

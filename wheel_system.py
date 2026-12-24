@@ -758,7 +758,7 @@ class OBSWheelOverlayWindow(QWidget):
         self.main_app = main_app
         self.engine = engine
 
-        self.setWindowTitle("OBS 幸運轉盤")
+        self.setWindowTitle("[OBS 畫面] 幸運轉盤與扭蛋")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
@@ -1887,7 +1887,7 @@ class WheelManagerDialog(QDialog):
         self.engine = engine
         self._loading_ui = False
 
-        self.setWindowTitle("幸運轉盤與 SC 扭蛋系統")
+        self.setWindowTitle("[設定] 幸運轉盤與 SC 扭蛋系統")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
         self.resize(840, 660)

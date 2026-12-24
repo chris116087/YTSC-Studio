@@ -27,7 +27,7 @@ class OBSWaterfallWindow(QWidget):
     def __init__(self, main_app):
         super().__init__()
         self.main_app = main_app
-        self.setWindowTitle("OBS_DISPLAY")
+        self.setWindowTitle("[OBS 畫面] SC 瀑布流")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
 
@@ -446,7 +446,7 @@ class OBSAlertWindow(QWidget):
     def __init__(self, main_app):
         super().__init__()
         self.main_app = main_app
-        self.setWindowTitle("YTSC_Alert_Window")
+        self.setWindowTitle("[OBS 畫面] SC 彈跳動畫通知")
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.resize(800, 650)

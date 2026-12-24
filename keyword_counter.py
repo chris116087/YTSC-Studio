@@ -251,7 +251,7 @@ class OBSKeywordCounterWindow(QWidget):
     def __init__(self, main_app):
         super().__init__()
         self.main_app = main_app
-        self.setWindowTitle("OBS_Keyword_Counter")
+        self.setWindowTitle("[OBS 畫面] 關鍵字計數器")
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WA_NoSystemBackground, True)
@@ -468,7 +468,7 @@ class KeywordCounterSettingsDialog(QWidget):
     def __init__(self, main_app):
         super().__init__()
         self.main_app = main_app
-        self.setWindowTitle("關鍵字計數器工作室 (Keyword Counter Studio)")
+        self.setWindowTitle("[設定] 關鍵字計數器工作室")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
         self.resize(1020, 780)

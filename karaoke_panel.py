@@ -193,7 +193,7 @@ class ImportSongDialog(QDialog):
         self.db = db
         self._yt_worker: Optional[YouTubeBackingImportWorker] = None
         self._lyrics_worker: Optional[AutoLyricsFetchWorker] = None
-        self.setWindowTitle("匯入歌曲至內建曲庫")
+        self.setWindowTitle("[設定] 匯入歌曲至內建曲庫")
         self.setMinimumWidth(520)
         self.setStyleSheet(
             f"QDialog {{ background-color: {BG_BASE}; color: {TEXT_PRIMARY}; }}"
@@ -705,7 +705,7 @@ class SongEditorDialog(QDialog):
         self._fx_hover_pending: Optional[tuple] = None
         self._fx_hover_filters: List[_WordFxBtnHoverFilter] = []
         self._word_fx_btns: dict = {}
-        self.setWindowTitle(f"編輯歌曲 — {song.get('title', '')}")
+        self.setWindowTitle(f"[設定] 編輯歌曲 — {song.get('title', '')}")
         self.resize(690, 650)
         self.setStyleSheet(f"QDialog {{ background-color: {BG_BASE}; color: {TEXT_PRIMARY}; }}")
         self._build_ui()
@@ -1281,7 +1281,7 @@ class AILrcGeneratorDialog(QDialog):
         self._auto_align_after_web: bool = False
         self.generated_lrc: str = ""
 
-        self.setWindowTitle(f"網頁抓歌詞 ＋ 高準度 AI 對拍 — {song.get('title', '')}")
+        self.setWindowTitle(f"[設定] 網頁抓歌詞與 AI 對拍 — {song.get('title', '')}")
         self.resize(720, 680)
         self.setStyleSheet(MAIN_STYLESHEET)
 
@@ -1691,7 +1691,7 @@ class SongbookExportDialog(QDialog):
         super().__init__(parent)
         self.db = db
         self.cmd_prefix = (cmd_prefix or "!點歌").strip()
-        self.setWindowTitle("匯出歌回可點歌單（純文字 / 互動網頁）")
+        self.setWindowTitle("[設定] 匯出歌回可點歌單（純文字 / 互動網頁）")
         self.resize(640, 580)
         self.setStyleSheet(MAIN_STYLESHEET)
 
@@ -4573,7 +4573,7 @@ class KaraokeStudioPage(QWidget):
             self.btn_obs_lyrics.setIcon(get_duotone_icon("stop", 14, "rose"))
             self.btn_obs_lyrics.setStyleSheet(STOP_BTN_STYLE)
             self._push_lyrics_overlay()
-            self._toast("已開啟 OBS 獨立透明歌詞視窗")
+            self._toast(f"已開啟浮窗｜OBS 視窗擷取請選：{self.obs_lyrics_win.windowTitle()}")
 
     def _on_obs_lyrics_closed(self) -> None:
         if self.obs_lyrics_win:
@@ -4596,7 +4596,7 @@ class KaraokeStudioPage(QWidget):
             self.btn_obs_setlist.setIcon(get_duotone_icon("stop", 14, "rose"))
             self.btn_obs_setlist.setStyleSheet(STOP_BTN_STYLE)
             self._push_setlist_overlay()
-            self._toast("已開啟 OBS 歌名與本場歌單視窗")
+            self._toast(f"已開啟浮窗｜OBS 視窗擷取請選：{self.obs_setlist_win.windowTitle()}")
 
     def _on_obs_setlist_closed(self) -> None:
         if self.obs_setlist_win:

@@ -593,7 +593,7 @@ class OBSLiveChatWindow(QWidget):
     def __init__(self, main_app):
         super().__init__()
         self.main_app = main_app
-        self.setWindowTitle("OBS 即時聊天室 (YTSC Studio)")
+        self.setWindowTitle("[OBS 畫面] 即時聊天室")
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Window)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WA_NoSystemBackground, True)
@@ -1006,7 +1006,7 @@ class LiveChatSettingsDialog(QWidget):
     def __init__(self, main_app):
         super().__init__()
         self.main_app = main_app
-        self.setWindowTitle("💬 即時聊天室懸浮窗 — 樣式與初見標記工作室")
+        self.setWindowTitle("[設定] 即時聊天室樣式與初見標記工作室")
         self.resize(1020, 740)
         self.setStyleSheet(MAIN_STYLESHEET)
 
@@ -2025,7 +2025,7 @@ class StreamerMonitorChatWindow(QWidget):
         self._style_cfg = get_monitor_chat_style(main_app)
 
         self.setObjectName("MonitorChatRoot")
-        self.setWindowTitle("實況主監看聊天室 (觀眾資訊整合)")
+        self.setWindowTitle("[設定] 實況主監看聊天室（觀眾資訊整合）")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
         self.resize(560, 760)

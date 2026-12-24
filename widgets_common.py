@@ -628,7 +628,7 @@ class InfoHelpButton(QPushButton):
 
     def show_dialog(self) -> None:
         dlg = QDialog(self)
-        dlg.setWindowTitle(self.main_app.get_text("syntax_title"))
+        dlg.setWindowTitle(f"[設定] {self.main_app.get_text('syntax_title')}")
         dlg.setFixedWidth(380)
         if os.path.exists(ICON_FILE):
             dlg.setWindowIcon(QIcon(ICON_FILE))

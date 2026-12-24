@@ -73,7 +73,7 @@ class QuickStartWizardDialog(QDialog):
         self._selected_theme_idx = int(getattr(main_app, "active_global_theme_idx", 0))
         self._theme_btns = []
 
-        self.setWindowTitle(f"YTSC Studio v{APP_VERSION} · 快速設定精靈與 OBS 擷取小抄")
+        self.setWindowTitle(f"[設定] YTSC Studio v{APP_VERSION} · 快速設定精靈與 OBS 擷取小抄")
         self.setMinimumSize(740, 600)
         self.resize(780, 630)
         self.setStyleSheet(MAIN_STYLESHEET)
@@ -391,8 +391,8 @@ class QuickStartWizardDialog(QDialog):
         gv.addWidget(lbl_g)
 
         steps = [
-            ("STEP 1", "先開啟你要的懸浮視窗", "先在本軟體點開「SC 瀑布流」、「OBS 透明歌詞」或「OBS 聊天室」懸浮視窗（請保持開啟，不要最小化）。"),
-            ("STEP 2", "在 OBS 新增「視窗擷取」", "OBS 來源清單點「＋」→ 選擇「視窗擷取 (Window Capture)」→ 在「視窗」下拉選單挑選對應的 YTSC 懸浮視窗。"),
+            ("STEP 1", "先開啟你要的懸浮視窗", "先在本軟體點開任一個 OBS 浮窗（如 SC 瀑布流、歌回透明歌詞、觀眾共創生態瓶等，請保持開啟，不要最小化）。"),
+            ("STEP 2", "在 OBS 只選「[OBS 畫面]」開頭", "OBS 來源清單點「＋」→ 選擇「視窗擷取」→ 下拉選單裡統一認明「[OBS 畫面] ...」開頭的視窗即可（「[設定] ...」是調整用的工作室視窗，不要擷取）。"),
             ("STEP 3", "擷取方式選 Windows 10 (1903+)", "最關鍵一步！將「擷取方式」改為「Windows 10 (1903 及更新版本)」，並勾選「允許透明度 (Allow Transparency)」，背景就會完美去背透明。"),
             ("STEP 4", "關閉「擷取游標」並鎖定位置", "取消勾選「擷取游標」與「用戶端區域」依需求調整，擺好大小位置後在 OBS 按下鎖頭即可；本軟體也會自動記憶每個視窗的座標。"),
         ]

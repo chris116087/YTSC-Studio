@@ -345,7 +345,7 @@ class KaraokeSetlistPosterDialog(QDialog):
         self.thumb_path = thumb_path or ""
         self._pixmap: Optional[QPixmap] = None
 
-        self.setWindowTitle("歌回歌單海報預覽與匯出")
+        self.setWindowTitle("[設定] 歌回歌單海報預覽與匯出")
         self.resize(780, 760)
         self.setStyleSheet(f"QDialog {{ background-color: {BG_BASE}; color: {TEXT_PRIMARY}; }}")
 

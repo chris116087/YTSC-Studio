@@ -1690,7 +1690,7 @@ class BgmManagerDialog(QDialog):
         self.main_app = main_app
         self.engine = engine
 
-        self.setWindowTitle("開台 BGM 播放器與伴奏自動連動")
+        self.setWindowTitle("[設定] 開台 BGM 播放器與伴奏自動連動")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
         self.resize(860, 590)

@@ -235,7 +235,7 @@ class BackupManagerDialog(QDialog):
         self.manager = manager
         self.backups_cache: List[Dict] = []
 
-        self.setWindowTitle("自動備份與資料還原 (Backup & Restore)")
+        self.setWindowTitle("[設定] 自動備份與資料還原")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
         self.resize(680, 560)

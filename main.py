@@ -241,7 +241,7 @@ class ViewerTagEditorDialog(QDialog):
 
     def __init__(self, display_name: str, current_tags: list, all_db_tags: list, custom_colors: dict, parent=None):
         super().__init__(parent)
-        self.setWindowTitle(f"編輯觀眾標籤 — {display_name}")
+        self.setWindowTitle(f"[設定] 編輯觀眾標籤 — {display_name}")
         self.resize(460, 360)
         self.setProperty("_ytsc_dark_qss", MAIN_STYLESHEET)
         self.setStyleSheet(remap_stylesheet_for_theme(MAIN_STYLESHEET))
@@ -373,7 +373,7 @@ class LaunchPresetDialog(QDialog):
 
     def __init__(self, preset: dict, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("開台「一鍵起飛」組合設定")
+        self.setWindowTitle("[設定] 開台「一鍵起飛」組合設定")
         self.resize(440, 420)
         self.setProperty("_ytsc_dark_qss", MAIN_STYLESHEET)
         self.setStyleSheet(remap_stylesheet_for_theme(MAIN_STYLESHEET))
@@ -582,7 +582,7 @@ class ToolsCustomizeDialog(QDialog):
     def __init__(self, main_app, parent=None):
         super().__init__(parent)
         self.main_app = main_app
-        self.setWindowTitle("自訂顯示小工具與順序")
+        self.setWindowTitle("[設定] 自訂顯示小工具與順序")
         self.setMinimumSize(460, 560)
         self.resize(480, 600)
         if os.path.exists(ICON_FILE):
@@ -3983,7 +3983,7 @@ class SCApp(QWidget):
             self.btn_pb_obs.setText(" 關閉進度條" if is_zh else " Close Goal Bar")
             self.btn_pb_obs.setIcon(get_duotone_icon("stop", 15, "rose"))
             self.btn_pb_obs.setStyleSheet(STOP_BTN_STYLE)
-            self.show_toast("已開啟進度條視窗")
+            self.show_toast(f"已開啟浮窗｜OBS 視窗擷取請選：{self.pb_window.windowTitle()}")
 
     def on_pb_window_closed(self) -> None:
         self._save_window_pos("obs_pb", self.pb_window)
@@ -4013,7 +4013,7 @@ class SCApp(QWidget):
             self.btn_kw_obs.setText(" 關閉計數器" if is_zh else " Close Counter")
             self.btn_kw_obs.setIcon(get_duotone_icon("stop", 15, "rose"))
             self.btn_kw_obs.setStyleSheet(STOP_BTN_STYLE)
-            self.show_toast("已開啟計數器視窗")
+            self.show_toast(f"已開啟浮窗｜OBS 視窗擷取請選：{self.kw_window.windowTitle()}")
 
     def on_kw_window_closed(self) -> None:
         self._save_window_pos("obs_kw", self.kw_window)
@@ -4043,7 +4043,7 @@ class SCApp(QWidget):
             self.btn_chat_obs.setText(" 關閉畫面聊天室" if is_zh else " Close OBS Chat")
             self.btn_chat_obs.setIcon(get_duotone_icon("stop", 15, "rose"))
             self.btn_chat_obs.setStyleSheet(STOP_BTN_STYLE)
-            self.show_toast("已開啟畫面聊天室")
+            self.show_toast(f"已開啟浮窗｜OBS 視窗擷取請選：{self.live_chat_window.windowTitle()}")
 
     def on_live_chat_window_closed(self) -> None:
         self._save_window_pos("obs_chat", self.live_chat_window)
@@ -4107,7 +4107,7 @@ class SCApp(QWidget):
                 self.btn_wheel_obs.setStyleSheet(STOP_BTN_STYLE)
             if self.wheel_window and self.wheel_window.isVisible():
                 self.wheel_window.update_obs_btn_state(True)
-            self.show_toast("已開啟 OBS 幸運轉盤浮窗")
+            self.show_toast(f"已開啟浮窗｜OBS 視窗擷取請選：{self.wheel_obs_window.windowTitle()}")
 
     def on_wheel_obs_closed(self) -> None:
         self._save_window_pos("obs_wheel", self.wheel_obs_window)
@@ -4146,7 +4146,7 @@ class SCApp(QWidget):
                 self.btn_checkin_obs.setStyleSheet(STOP_BTN_STYLE)
             if self.checkin_window and self.checkin_window.isVisible():
                 self.checkin_window.update_obs_btn_state(True)
-            self.show_toast("已開啟 OBS 直播簽到浮窗")
+            self.show_toast(f"已開啟浮窗｜OBS 視窗擷取請選：{self.checkin_obs_window.windowTitle()}")
 
     def on_checkin_obs_closed(self) -> None:
         self._save_window_pos("obs_checkin", self.checkin_obs_window)
@@ -4198,7 +4198,7 @@ class SCApp(QWidget):
                 self.btn_vibe_obs.setStyleSheet(STOP_BTN_STYLE)
             if self.vibe_window and self.vibe_window.isVisible():
                 self.vibe_window.update_obs_btn_state(True)
-            self.show_toast("已開啟 OBS 直播情緒心電圖浮窗")
+            self.show_toast(f"已開啟浮窗｜OBS 視窗擷取請選：{self.vibe_obs_window.windowTitle()}")
 
     def on_vibe_obs_closed(self) -> None:
         self._save_window_pos("obs_vibe", self.vibe_obs_window)
@@ -4237,7 +4237,7 @@ class SCApp(QWidget):
                 self.btn_terrarium_obs.setStyleSheet(STOP_BTN_STYLE)
             if self.terrarium_window and self.terrarium_window.isVisible():
                 self.terrarium_window.update_obs_btn_state(True)
-            self.show_toast("已開啟 OBS 觀眾共創生態瓶浮窗")
+            self.show_toast(f"已開啟浮窗｜OBS 視窗擷取請選：{self.terrarium_obs_window.windowTitle()}")
 
     def on_terrarium_obs_closed(self) -> None:
         self._save_window_pos("obs_terrarium", self.terrarium_obs_window)
@@ -4274,7 +4274,7 @@ class SCApp(QWidget):
                 self.btn_raid_obs.setStyleSheet(STOP_BTN_STYLE)
             if self.raid_window and self.raid_window.isVisible():
                 self.raid_window.update_obs_btn_state(True)
-            self.show_toast("已開啟 OBS 共鬥魔王 / SC 競標浮窗")
+            self.show_toast(f"已開啟浮窗｜OBS 視窗擷取請選：{self.raid_obs_window.windowTitle()}")
 
     def on_raid_obs_closed(self) -> None:
         self._save_window_pos("obs_raid", self.raid_obs_window)
@@ -4336,7 +4336,7 @@ class SCApp(QWidget):
             self.btn_inter_obs.setStyleSheet(STOP_BTN_STYLE)
             if self.interactive_window and self.interactive_window.isVisible():
                 self.interactive_window.update_obs_btn_state(True)
-            self.show_toast("已開啟互動視窗")
+            self.show_toast(f"已開啟浮窗｜OBS 視窗擷取請選：{self.interactive_obs_window.windowTitle()}")
 
     def on_interactive_obs_closed(self) -> None:
         self._save_window_pos("obs_interactive", self.interactive_obs_window)
@@ -4916,6 +4916,7 @@ class SCApp(QWidget):
             self._restore_window_pos("obs_waterfall", self.obs_window)
             self.obs_window.show()
             self.update_obs_button_state(True)
+            self.show_toast(f"已開啟浮窗｜OBS 視窗擷取請選：{self.obs_window.windowTitle()}")
 
     def update_obs_button_state(self, is_open: bool) -> None:
         is_zh = self.current_lang == "zh"
@@ -5491,7 +5492,7 @@ class SCApp(QWidget):
             self.btn_obs_setup.setText(" 關閉動畫視窗")
             self.btn_obs_setup.setIcon(get_duotone_icon("stop", 14, "rose"))
             self.btn_obs_setup.setStyleSheet(STOP_BTN_STYLE)
-            self.show_toast("已開啟透明動畫視窗，可於 OBS 新增視窗擷取")
+            self.show_toast(f"已開啟浮窗｜OBS 視窗擷取請選：{self.obs_alert_window.windowTitle()}")
 
     def on_obs_alert_window_closed(self) -> None:
         self.obs_alert_window = None

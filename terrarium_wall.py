@@ -1011,7 +1011,7 @@ class OBSTerrariumWindow(QWidget):
         self._resize_origin: Optional[QPoint] = None
         self._resize_start_size: Optional[Tuple[int, int]] = None
 
-        self.setWindowTitle("OBS 觀眾共創生態瓶")
+        self.setWindowTitle("[OBS 畫面] 觀眾共創生態瓶")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
@@ -1172,7 +1172,7 @@ class TerrariumManagerDialog(QDialog):
         self.main_app = main_app
         self.engine = engine
 
-        self.setWindowTitle("觀眾共創生態瓶與紀念畫作")
+        self.setWindowTitle("[設定] 觀眾共創生態瓶與紀念畫作")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
         self.resize(860, 700)

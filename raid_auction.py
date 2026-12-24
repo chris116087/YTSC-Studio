@@ -300,7 +300,7 @@ class OBSRaidAuctionWindow(QWidget):
         self.engine = engine
         self._drag_pos: Optional[QPoint] = None
 
-        self.setWindowTitle("OBS 共鬥魔王 / 競標台")
+        self.setWindowTitle("[OBS 畫面] 共鬥魔王與 SC 競標")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
@@ -546,7 +546,7 @@ class RaidAuctionDialog(QDialog):
         self.main_app = main_app
         self.engine = engine
 
-        self.setWindowTitle("聊天室共鬥魔王 / SC 競標點歌台")
+        self.setWindowTitle("[設定] 聊天室共鬥魔王與 SC 競標點歌台")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
         self.resize(740, 520)

@@ -526,7 +526,7 @@ class UpdateManagerDialog(QDialog):
         self._staging_dir = os.path.join(tempfile.gettempdir(), "ytsc_update_staging")
 
         latest = str((cached_result or {}).get("latest_version") or APP_VERSION)
-        self.setWindowTitle(f"發現新版本 v{latest}")
+        self.setWindowTitle(f"[設定] 發現新版本 v{latest}")
         self.setMinimumSize(440, 300)
         self.resize(470, 330)
         if os.path.exists(ICON_FILE):

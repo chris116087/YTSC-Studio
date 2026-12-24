@@ -591,7 +591,7 @@ class OBSCheckinOverlayWindow(QWidget):
         self.main_app = main_app
         self.engine = engine
 
-        self.setWindowTitle("OBS 直播簽到通知")
+        self.setWindowTitle("[OBS 畫面] 直播簽到通知")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
@@ -1637,7 +1637,7 @@ class CheckinManagerDialog(QDialog):
         self.main_app = main_app
         self.engine = engine
 
-        self.setWindowTitle("直播自動簽到系統與排行榜")
+        self.setWindowTitle("[設定] 直播自動簽到系統與排行榜")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
         self.resize(800, 620)

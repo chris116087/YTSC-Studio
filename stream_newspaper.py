@@ -1590,7 +1590,7 @@ class StreamNewspaperDialog(QDialog):
         self._default_hero_photo = str(self._data.get("hero_photo") or "")
         self._rendered_pix: Optional[QPixmap] = None
 
-        self.setWindowTitle("《實況日報》— 下播報紙頭版產生器")
+        self.setWindowTitle("[設定] 《實況日報》頭版產生器")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
         self.resize(1060, 800)

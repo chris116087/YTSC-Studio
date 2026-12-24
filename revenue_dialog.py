@@ -179,7 +179,7 @@ class MembershipTiersDialog(QDialog):
     def __init__(self, main_app, parent=None):
         super().__init__(parent)
         self.main_app = main_app
-        self.setWindowTitle("👑 YouTube 會員等級與價格設定")
+        self.setWindowTitle("[設定] YouTube 會員等級與價格")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
         self.resize(560, 560)
@@ -391,7 +391,7 @@ class ExchangeRatesDialog(QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("💱 即時匯率表與換算工具")
+        self.setWindowTitle("[設定] 即時匯率表與換算工具")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
         self.resize(560, 620)
@@ -546,7 +546,7 @@ class EditDonationDialog(QDialog):
     def __init__(self, record: dict, parent=None):
         super().__init__(parent)
         self.record = record
-        self.setWindowTitle("✏️ 修正單筆斗內幣別與金額")
+        self.setWindowTitle("[設定] 修正單筆斗內幣別與金額")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
         self.resize(440, 320)
@@ -679,7 +679,7 @@ class LogHistoryDialog(QDialog):
         self.session_thumb = session_thumb
         self.donation_records = [c for c in (records or []) if c.get("event_type") != "system"]
 
-        self.setWindowTitle(f"場次紀錄 - {self.session_title}")
+        self.setWindowTitle(f"[設定] 場次紀錄 — {self.session_title}")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
         self.resize(900, 660)
@@ -1757,7 +1757,7 @@ class ModernDatePickerDialog(QDialog):
             self.setWindowFlags(Qt.Popup | Qt.FramelessWindowHint)
             self.setAttribute(Qt.WA_TranslucentBackground, True)
         else:
-            self.setWindowTitle(title)
+            self.setWindowTitle(title if title.startswith("[設定]") else f"[設定] {title}")
             self.setStyleSheet(MAIN_STYLESHEET)
 
         outer = QVBoxLayout(self)
@@ -2088,7 +2088,7 @@ class RevenueReportDialog(QWidget):
         super().__init__()
         self.main_app = main_app
         self.embedded = embedded
-        self.setWindowTitle("收益統計" if self.main_app.current_lang == "zh" else "Revenue Report")
+        self.setWindowTitle("[設定] 收益統計" if self.main_app.current_lang == "zh" else "[Settings] Revenue Report")
         if not embedded and os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
         if not embedded:
@@ -2658,7 +2658,7 @@ class RevenueReportDialog(QWidget):
 class ChannelScanDialog(QDialog):
     def __init__(self, video_list, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("頻道 VOD 批次掃描")
+        self.setWindowTitle("[設定] 頻道 VOD 批次掃描")
         self.resize(620, 720)
         self.setStyleSheet(MAIN_STYLESHEET)
         self.selected_videos = []

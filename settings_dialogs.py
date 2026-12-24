@@ -43,7 +43,7 @@ class AppearanceSettingsDialog(QWidget):
     def __init__(self, main_app, initial_tab: int = 0):
         super().__init__()
         self.main_app = main_app
-        self.setWindowTitle("外觀、貼紙與大額設定 (Appearance & High-Tier Studio)")
+        self.setWindowTitle("[設定] 外觀、貼紙與大額動畫工作室")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
         self.resize(780, 720)

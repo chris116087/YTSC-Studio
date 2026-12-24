@@ -2666,7 +2666,7 @@ class OBSLyricsWindow(_ResizableTransparentWindow):
     _close_menu_label = "❌ 關閉歌詞視窗"
 
     def __init__(self, get_cfg_fn: Callable[[], dict], parent=None):
-        super().__init__("YTSC_Karaoke_Lyrics", min_w=200, min_h=160)
+        super().__init__("[OBS 畫面] 歌回透明歌詞", min_w=200, min_h=160)
         self._get_cfg = get_cfg_fn
         init_orient = (get_cfg_fn() or {}).get("lyrics_orientation", "horizontal")
         if init_orient == "vertical":
@@ -3921,7 +3921,7 @@ class OBSSetlistWindow(_ResizableTransparentWindow):
         get_bars_fn: Callable[[], List[float]],
         parent=None,
     ):
-        super().__init__("YTSC_Karaoke_Setlist", min_w=320, min_h=152)
+        super().__init__("[OBS 畫面] 歌回本場歌單", min_w=320, min_h=152)
         self._get_cfg = get_cfg_fn
         self._get_bars = get_bars_fn
         self.resize(424, 468)

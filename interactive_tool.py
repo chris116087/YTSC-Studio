@@ -379,7 +379,7 @@ class OBSInteractiveOverlayWindow(QWidget):
         self._resize_start = None
         self._orig_size = None
 
-        self.setWindowTitle("OBS 互動抽獎 / 投票懸浮窗")
+        self.setWindowTitle("[OBS 畫面] 互動抽獎與投票")
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.resize(440, 310)
@@ -931,7 +931,7 @@ class InteractiveToolDialog(QWidget):
         self.main_app = main_app
         self.engine = engine
 
-        self.setWindowTitle("聊天室抽獎與投票工作室 (Giveaway & Poll Studio)")
+        self.setWindowTitle("[設定] 聊天室抽獎與投票工作室")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
         self.resize(860, 680)

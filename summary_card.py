@@ -321,7 +321,7 @@ class StreamSummaryDialog(QDialog):
         self.thumb_pixmap = None
         self.rendered_pixmap = None
 
-        self.setWindowTitle("下播戰報卡生成器 (Stream Recap Poster)")
+        self.setWindowTitle("[設定] 下播戰報卡生成器")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
         self.resize(920, 660)
