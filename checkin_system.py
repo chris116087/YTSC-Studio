@@ -594,7 +594,7 @@ class OBSCheckinOverlayWindow(QWidget):
         self.setWindowTitle("OBS 直播簽到通知")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
-        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setMouseTracking(True)
 

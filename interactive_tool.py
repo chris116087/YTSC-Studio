@@ -380,7 +380,7 @@ class OBSInteractiveOverlayWindow(QWidget):
         self._orig_size = None
 
         self.setWindowTitle("OBS 互動抽獎 / 投票懸浮窗")
-        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.resize(440, 310)
         self.setMinimumSize(320, 200)

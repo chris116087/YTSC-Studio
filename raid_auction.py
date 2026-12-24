@@ -303,7 +303,7 @@ class OBSRaidAuctionWindow(QWidget):
         self.setWindowTitle("OBS 共鬥魔王 / 競標台")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
-        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.resize(430, 224)
         self.setMinimumSize(340, 190)

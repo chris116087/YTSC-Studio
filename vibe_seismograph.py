@@ -294,7 +294,7 @@ class OBSVibeSeismographWindow(QWidget):
         self.setWindowTitle("OBS 情緒心電圖")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
-        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.resize(390, 152)
         self.setMinimumSize(300, 124)

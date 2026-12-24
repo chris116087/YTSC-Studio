@@ -15,6 +15,7 @@ import random
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from typing import Dict, List, Optional, Tuple
@@ -112,6 +113,23 @@ def _resample_stereo_linear(stereo: np.ndarray, src_sr: int, dst_sr: int) -> np.
     return np.ascontiguousarray(np.column_stack((ch0, ch1)), dtype=np.float32)
 
 
+def _resolve_ffmpeg_bin() -> Optional[str]:
+    """尋找可用的 ffmpeg 執行檔（優先查系統 PATH，其次查程式同層 bin/ffmpeg.exe）。"""
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    roots = [
+        os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__)),
+        os.path.abspath("."),
+    ]
+    for r in roots:
+        for rel in (os.path.join("bin", "ffmpeg.exe"), "ffmpeg.exe"):
+            cand = os.path.join(r, rel)
+            if os.path.isfile(cand):
+                return cand
+    return None
+
+
 def decode_bgm_to_44100_f32(path: str) -> Tuple[np.ndarray, int]:
     """將任意 BGM 音檔解碼並統一取樣率為 44100 Hz float32 立體聲，支援無縫雙軌交叉淡入淡出。"""
     if not path or not os.path.exists(path):
@@ -131,7 +149,7 @@ def decode_bgm_to_44100_f32(path: str) -> Tuple[np.ndarray, int]:
         except Exception:
             pass
 
-    ffmpeg = shutil.which("ffmpeg")
+    ffmpeg = _resolve_ffmpeg_bin()
     if not ffmpeg:
         raise RuntimeError("無法解碼此音訊格式（找不到 ffmpeg）")
 
@@ -196,7 +214,7 @@ def probe_bgm_duration_ms(path: str) -> int:
         except Exception:
             pass
 
-    ffmpeg = shutil.which("ffmpeg")
+    ffmpeg = _resolve_ffmpeg_bin()
     if ffmpeg:
         try:
             proc = subprocess.run(
@@ -1067,7 +1085,7 @@ class BgmAudioEngine(QObject):
 
         def _worker():
             try:
-                ffmpeg_bin = shutil.which("ffmpeg")
+                ffmpeg_bin = _resolve_ffmpeg_bin()
                 if ffmpeg_bin:
                     dur_ms = known_dur_ms if known_dur_ms > 0 else probe_bgm_duration_ms(path)
                     tot_samples = int(round(dur_ms * BGM_TARGET_SR / 1000.0)) if dur_ms > 0 else 0
@@ -1317,10 +1335,22 @@ class BgmAudioEngine(QObject):
                 eq_scalar = math.sin(dk.gain * 0.5 * math.pi)
                 out_mix += buf * float(eq_scalar)
 
-        # 多曲自動接歌／交叉淡入淡出觸發點
-        if is_active_deck and not dk.loop_self and not dk.stop_on_zero and not dk.auto_next_triggered and dk.total > 0:
-            xf_samples = int(min(self.crossfade_sec, max(0.0, (dk.total / BGM_TARGET_SR) * 0.25)) * BGM_TARGET_SR)
-            if (dk.total - dk.pos) <= max(self.BLOCK_SIZE, xf_samples):
+        # 多曲自動接歌／交叉淡入淡出觸發點（同時支援預估時長提前淡入與串流提早 EOF 兜底，絕不卡停）
+        exhausted = (filled < frames and dk.is_stream_exhausted())
+        if is_active_deck and not dk.stop_on_zero and not dk.auto_next_triggered:
+            if not dk.loop_self:
+                should_trigger = False
+                if dk.total > 0:
+                    xf_samples = int(min(self.crossfade_sec, max(0.0, (dk.total / BGM_TARGET_SR) * 0.25)) * BGM_TARGET_SR)
+                    if (dk.total - dk.pos) <= max(self.BLOCK_SIZE * 2, xf_samples):
+                        should_trigger = True
+                if exhausted:
+                    should_trigger = True
+                if should_trigger:
+                    dk.auto_next_triggered = True
+                    self._pending_auto_next = True
+            elif exhausted:
+                # 單曲循環兜底：若 ffmpeg 意外提早結束串流，自動重播本曲而不停播
                 dk.auto_next_triggered = True
                 self._pending_auto_next = True
 
@@ -1345,11 +1375,17 @@ class BgmAudioEngine(QObject):
                 alive = self._render_deck_into(self._active_deck, frames, mix, is_active_deck=True)
                 if not alive:
                     self._paused_track_idx = self._active_deck.track_idx
-                    self._paused_sample = self._active_deck.pos
+                    # 若是播到檔尾自然結束，重設續播位置為 0（避免之後按播放卡在曲尾）
+                    self._paused_sample = self._active_deck.pos if self._active_deck.stop_on_zero else 0
                     self._dead_decks.append(self._active_deck)
                     self._active_deck = None
 
-            if self._active_deck is None and not self._fading_decks:
+            if (
+                self._active_deck is None
+                and not self._fading_decks
+                and not self._pending_auto_next
+                and not self._loading_path
+            ):
                 self._pending_all_stopped = True
 
         # 主音量逐樣本平滑（杜絕拖曳音量滑桿爆音）
@@ -1386,10 +1422,15 @@ class BgmAudioEngine(QObject):
                 alive = self._render_deck_into(self._active_deck, frames, dummy, is_active_deck=True)
                 if not alive:
                     self._paused_track_idx = self._active_deck.track_idx
-                    self._paused_sample = self._active_deck.pos
+                    self._paused_sample = self._active_deck.pos if self._active_deck.stop_on_zero else 0
                     self._dead_decks.append(self._active_deck)
                     self._active_deck = None
-            if self._active_deck is None and not self._fading_decks:
+            if (
+                self._active_deck is None
+                and not self._fading_decks
+                and not self._pending_auto_next
+                and not self._loading_path
+            ):
                 self._pending_all_stopped = True
 
     def _poll_tick(self) -> None:
@@ -1399,8 +1440,29 @@ class BgmAudioEngine(QObject):
         if self._dead_decks:
             self._reap_dead_decks()
 
+        # 優先處理自動接下一首／循環（避免舊軌剛好於 30ms 內播完而被 _pending_all_stopped 誤殺停播！）
+        if self._pending_auto_next:
+            self._pending_auto_next = False
+            self._pending_all_stopped = False
+            if self.tracks and not self._paused_by_karaoke and self._state not in ("stopped", "ducked", "fading_out"):
+                if self._should_deck_loop_self():
+                    nxt = self.current_index
+                else:
+                    nxt = self._pick_next_index(step=1)
+                has_tail = False
+                with self._lock:
+                    has_tail = self._active_deck is not None and self._active_deck.gain > 0.001
+                self.switch_to_track(nxt, use_crossfade=(has_tail and self.crossfade_sec > 0.05))
+                return
+
         if self._pending_all_stopped:
             self._pending_all_stopped = False
+            # 若下一首正在背景解碼中，切勿提前關閉串流或切為 stopped
+            if self._loading_path:
+                if self._state != "loading":
+                    self._state = "loading"
+                    self.state_changed.emit()
+                return
             self._close_stream()
             self._state = "ducked" if self._paused_by_karaoke else "stopped"
             self.state_changed.emit()
@@ -1411,12 +1473,6 @@ class BgmAudioEngine(QObject):
             if self._state in ("fading_in", "crossfading") and not self._fading_decks:
                 self._state = "playing"
                 self.state_changed.emit()
-
-        if self._pending_auto_next:
-            self._pending_auto_next = False
-            if self.is_active and len(self.tracks) > 1:
-                nxt = self._pick_next_index(step=1)
-                self.switch_to_track(nxt, use_crossfade=True)
 
     def shutdown(self) -> None:
         self._poll_timer.stop()
