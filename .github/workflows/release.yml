@@ -84,6 +84,22 @@ jobs:
           Copy-Item -Force $ffPath (Join-Path $binDir "ffmpeg.exe")
           Get-Item (Join-Path $binDir "ffmpeg.exe") | Select-Object Name, Length
 
+      - name: Smoke-test frozen YTSC Studio.exe (--self-check)
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path "dist\YTSC Studio\YTSC Studio.exe").Path
+          $rep = Join-Path $env:RUNNER_TEMP "self_check_report.json"
+          if (Test-Path $rep) { Remove-Item -Force $rep }
+          $p = Start-Process -FilePath $exe -ArgumentList "--self-check", $rep -PassThru -Wait
+          if (Test-Path $rep) {
+            Get-Content $rep
+          } else {
+            Write-Warning "No self_check_report.json generated (exit=$($p.ExitCode))"
+          }
+          if ($p.ExitCode -ne 0) {
+            throw "Frozen YTSC Studio.exe --self-check failed with exit code $($p.ExitCode)"
+          }
+
       - name: Package YTSC-Studio ZIP
         env:
           ZIP_NAME: ${{ steps.meta.outputs.zip_name }}

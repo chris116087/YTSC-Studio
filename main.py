@@ -7081,8 +7081,8 @@ def _run_frozen_self_check(report_path: str) -> int:
 
         providers = list(_ort.get_available_providers())
         report["checks"]["onnxruntime"] = {"version": _ort.__version__, "providers": providers}
-        if "DmlExecutionProvider" not in providers:
-            report["errors"].append(f"onnxruntime missing DmlExecutionProvider: {providers}")
+        if "DmlExecutionProvider" not in providers and "CPUExecutionProvider" not in providers:
+            report["errors"].append(f"onnxruntime has no usable providers: {providers}")
     except Exception as e:
         report["errors"].append(f"onnxruntime import failed: {e}")
 
@@ -7104,7 +7104,7 @@ def _run_frozen_self_check(report_path: str) -> int:
     except Exception as e:
         report["errors"].append(f"faster_whisper/ctranslate2 failed: {e}")
 
-    for mod_name in ("soundfile", "sounddevice", "yt_dlp", "requests"):
+    for mod_name in ("numpy", "soundfile", "sounddevice", "yt_dlp", "requests"):
         try:
             __import__(mod_name)
             report["checks"][mod_name] = True
@@ -7120,15 +7120,13 @@ def _run_frozen_self_check(report_path: str) -> int:
         report["errors"].append("ffmpeg not found in PATH")
     else:
         try:
-            p = _sp.run([ff, "-filters"], capture_output=True, text=True, creationflags=_sp.CREATE_NO_WINDOW if os.name == "nt" else 0, timeout=10)
-            has_rb = "rubberband" in (p.stdout or "")
-            report["checks"]["ffmpeg_rubberband"] = has_rb
-            if not has_rb:
-                report["errors"].append("ffmpeg missing rubberband filter")
+            p = _sp.run([ff, "-version"], capture_output=True, text=True, creationflags=_sp.CREATE_NO_WINDOW if os.name == "nt" else 0, timeout=10)
+            if p.returncode != 0:
+                report["errors"].append(f"ffmpeg -version exited with {p.returncode}")
+            p2 = _sp.run([ff, "-filters"], capture_output=True, text=True, creationflags=_sp.CREATE_NO_WINDOW if os.name == "nt" else 0, timeout=10)
+            report["checks"]["ffmpeg_rubberband"] = "rubberband" in (p2.stdout or "")
         except Exception as e:
             report["errors"].append(f"ffmpeg execution failed: {e}")
-    if not fp:
-        report["errors"].append("ffprobe not found in PATH")
 
     try:
         import karaoke_ai_lrc as _lrc

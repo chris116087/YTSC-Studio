@@ -127,7 +127,7 @@ a = Analysis(
         'PyQt5.QtRemoteObjects',
     ],
     noarchive=False,
-    optimize=2,
+    optimize=0,
 )
 
 # ==========================================
