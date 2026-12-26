@@ -71,6 +71,7 @@ from utils import BoundedLRUCache, format_display_name, get_http_session
 
 _FORTUNE_AVATAR_CACHE = BoundedLRUCache(maxsize=256)
 _FORTUNE_AVATAR_PENDING = set()
+_FORTUNE_FACE_CACHE = BoundedLRUCache(maxsize=12)
 
 _TIER_SUB_EN = {
     "特大吉": "SUPREME LUCK",
@@ -460,75 +461,21 @@ def _draw_woodblock_back(p: QPainter, r: QRectF, accent_hex: str, bg_hex: str, i
     p.drawText(plaque, Qt.AlignCenter, "今\n日\n運\n勢")
 
 
-def render_fortune_slip(
-    p: QPainter,
-    rect: QRectF,
-    draw: Optional[dict],
-    cfg: dict,
-    now_t: float,
-    show_idle_placeholder: bool = False,
-) -> None:
-    p.setRenderHint(QPainter.Antialiasing, True)
-    p.setRenderHint(QPainter.TextAntialiasing, True)
-
+def _render_fortune_front_face(p: QPainter, local_r: QRectF, draw: dict, cfg: dict) -> None:
+    """繪製命運籤正面完整排版（供離屏快取一次繪製，翻牌動畫中零重複文字光柵化）。"""
     font_family = str(cfg.get("font_family") or resolve_bundled_default_font())
     bg_hex = str(cfg.get("bg_color", "#f5f2ea"))
     bd_hex = str(cfg.get("border_color", "#c6bfb2"))
-    acc_hex = str(cfg.get("accent_color", "#a8383b"))
     txt_hex = str(cfg.get("text_color", "#1c1b19"))
     mut_hex = str(cfg.get("muted_color", "#746e64"))
     frame_style = str(cfg.get("frame_style", "ed_gallery"))
     bg_op = max(40, min(100, int(cfg.get("bg_opacity", 97) or 97)))
     shrine_title = str(cfg.get("shrine_title", "今日命運籤詩亭") or "今日命運籤詩亭")
 
-    if draw is None:
-        if show_idle_placeholder:
-            r = rect.adjusted(14, 14, -14, -14)
-            draw_jp_card_frame(p, r, frame_style=frame_style, bg_color=bg_hex, bg_alpha=int(bg_op * 2.55), border_color=bd_hex, accent_color=acc_hex)
-            p.setPen(QColor(txt_hex))
-            p.setFont(QFont(font_family, 13, QFont.Bold))
-            p.drawText(r.adjusted(20, 40, -20, -60), Qt.AlignCenter, shrine_title)
-            p.setPen(QColor(mut_hex))
-            p.setFont(QFont(font_family, 9))
-            cmd = str(cfg.get("command", "!抽籤"))
-            p.drawText(r.adjusted(20, 96, -20, -20), Qt.AlignCenter | Qt.TextWordWrap, f"聊天室輸入 {cmd}\n抽出結合觀眾履歷的今日運勢籤")
-        return
-
-    elapsed = max(0.0, now_t - float(draw.get("started_at", now_t)))
-    total_dur = max(1.0, float(draw.get("total_duration", 8.5)))
-    enter_t = min(1.0, elapsed / 0.38)
-    enter_e = 1.0 - (1.0 - enter_t) ** 3
-    exit_a = 1.0 if elapsed < total_dur - 0.55 else max(0.0, (total_dur - elapsed) / 0.55)
-    alpha = max(0.0, min(1.0, enter_e * exit_a))
-    if alpha <= 0.01:
-        return
-
-    # 3D 水平翻牌動畫（0.35s ~ 1.05s）
-    flip_progress = max(0.0, min(1.0, (elapsed - 0.35) / 0.70))
-    flip_e = 0.5 - 0.5 * math.cos(flip_progress * math.pi)
-    cos_val = math.cos(flip_e * math.pi)  # 1 -> 0 -> -1
-    show_back = cos_val > 0.0
-    scale_x = max(0.03, abs(cos_val))
-
-    slide_y = (1.0 - enter_e) * 28.0 + (1.0 - exit_a) * 20.0
     is_golden = bool(draw.get("is_golden", False))
     tier = str(draw.get("tier", "大吉"))
-    tier_fg, tier_bg = _tier_colors(tier, is_golden=is_golden)
+    tier_fg, _tier_bg = _tier_colors(tier, is_golden=is_golden)
 
-    p.save()
-    p.setOpacity(alpha)
-    cx = rect.center().x()
-    cy = rect.center().y() + slide_y
-    p.translate(cx, cy)
-    p.scale(scale_x, 1.0)
-    local_r = QRectF(-rect.width() * 0.5 + 12, -rect.height() * 0.5 + 12, rect.width() - 24, rect.height() - 24)
-
-    if show_back:
-        _draw_woodblock_back(p, local_r, tier_fg, bg_hex, is_golden, font_family)
-        p.restore()
-        return
-
-    # 正面：低飽和・乾淨俐落藝廊神籤紙卡（無厚重實心色塊）
     card_bg = "#f7f4ec" if is_golden else bg_hex
     card_bd = "#c4b69a" if is_golden else bd_hex
     card_acc = "#8c7448" if is_golden else tier_fg
@@ -542,7 +489,7 @@ def render_fortune_slip(
     sc = max(0.75, min(1.3, inner.height() / 500.0))
     pad_x = 22.0
 
-    # 1. 頂部極簡眉標列（左番號 · 右亭名，零實心色帶，俐落細線分隔）
+    # 1. 頂部極簡眉標列
     slip_no = int(draw.get("slip_no", 7) or 7)
     top_y = inner.top() + 12.0 * sc
     top_h = 20.0 * sc
@@ -592,7 +539,7 @@ def render_fortune_slip(
         fm_h.elidedText(hist_txt, Qt.ElideRight, int(tx_w)),
     )
 
-    # 3. 乾淨俐落的版畫吉凶主視覺（細線建築框＋低飽和淡紙底＋高辨識大書法字）
+    # 3. 乾淨俐落的版畫吉凶主視覺
     hero_top = id_top + av_r * 2.0 + 18.0 * sc
     hero_h = 92.0 * sc
     hero_r = QRectF(inner.left() + pad_x, hero_top, inner.width() - pad_x * 2.0, hero_h)
@@ -604,36 +551,21 @@ def render_fortune_slip(
     p.setBrush(tint)
     p.drawRect(hero_r)
 
-    # 左側 3px 俐落低飽和色條（呼應主程式藝廊卡片語言）
     p.setPen(Qt.NoPen)
     p.setBrush(tc)
     p.drawRect(QRectF(hero_r.left(), hero_r.top(), 3.2, hero_r.height()))
 
-    # 主字：清晰俐落的大字書法吉凶（高對比但低飽和）
     p.setPen(tc)
     tier_font_sz = max(22, int((27 if len(tier) >= 3 else 32) * sc))
     p.setFont(QFont(font_family, tier_font_sz, QFont.Bold))
     p.drawText(hero_r.adjusted(10, 6 * sc, -10, -24 * sc), Qt.AlignCenter, tier)
 
-    # 細字英文副標
     sub_en = _TIER_SUB_EN.get(tier, "FORTUNE SLIP")
     p.setPen(QColor(mut_hex))
     p.setFont(QFont(font_family, max(7, int(8.0 * sc))))
     p.drawText(hero_r.adjusted(10, hero_h - 24 * sc, -10, -6 * sc), Qt.AlignCenter, sub_en)
 
-    # 金箔掃光微效（僅特等籤，極克制微光）
-    if is_golden and flip_progress >= 1.0:
-        shimmer_t = ((elapsed - 1.05) % 2.6) / 2.6
-        sx = inner.left() + inner.width() * shimmer_t
-        sg = QLinearGradient(sx - 34, inner.top(), sx + 34, inner.bottom())
-        sg.setColorAt(0.0, QColor(235, 220, 185, 0))
-        sg.setColorAt(0.5, QColor(235, 220, 185, 36))
-        sg.setColorAt(1.0, QColor(235, 220, 185, 0))
-        p.setPen(Qt.NoPen)
-        p.setBrush(sg)
-        p.drawRect(inner)
-
-    # 4. 籤詩正文（直接留白排印在紙面上，無多餘灰盒，閱讀感極致乾淨）
+    # 4. 籤詩正文
     verse_top = hero_r.bottom() + 18.0 * sc
     do_top = inner.bottom() - 118.0 * sc
     verse_h = max(68.0 * sc, do_top - verse_top - 14.0 * sc)
@@ -646,7 +578,7 @@ def render_fortune_slip(
         f"「{str(draw.get('verse', '')).strip()}」",
     )
 
-    # 5. 宜 / 忌 極簡細線雙欄（僅頂部 1.5px 低飽和細色線＋純淨留白排版，無實心紅綠方塊）
+    # 5. 宜 / 忌 極簡細線雙欄
     p.setPen(QPen(QColor(card_bd), 0.75))
     p.drawLine(QPointF(inner.left() + pad_x, do_top), QPointF(inner.right() - pad_x, do_top))
 
@@ -655,7 +587,6 @@ def render_fortune_slip(
     do_r = QRectF(inner.left() + pad_x, do_top + 10.0 * sc, col_w, col_h)
     dont_r = QRectF(do_r.right() + 16.0, do_top + 10.0 * sc, col_w, col_h)
 
-    # 中央極細分隔線
     mid_x = do_r.right() + 8.0
     p.setPen(QPen(QColor(card_bd), 0.7))
     p.drawLine(QPointF(mid_x, do_r.top() + 4), QPointF(mid_x, do_r.bottom() - 6))
@@ -680,6 +611,149 @@ def render_fortune_slip(
         Qt.AlignCenter,
         f"{draw.get('date_str', '')}  ·  YTSC OMIKUJI",
     )
+
+
+def _get_cached_face_pixmap(kind: str, card_w: int, card_h: int, dpr: float, draw: dict, cfg: dict) -> QPixmap:
+    """快取正反面高清離屏 QPixmap，3D 翻牌每幀只需 1 次 SmoothPixmapTransform 貼圖（零字型重算、穩定滿幀 60 FPS）。"""
+    safe_w = max(64, int(card_w))
+    safe_h = max(64, int(card_h))
+    safe_dpr = max(1.0, min(2.5, float(dpr or 1.0)))
+    font_family = str(cfg.get("font_family") or resolve_bundled_default_font())
+    is_golden = bool(draw.get("is_golden", False))
+
+    if kind == "back":
+        key = ("back", safe_w, safe_h, round(safe_dpr, 2), is_golden, font_family)
+    else:
+        av_url = str(draw.get("avatar_url") or "").strip()
+        av_ready = bool(av_url and _FORTUNE_AVATAR_CACHE.get(av_url) is not None)
+        key = (
+            "front",
+            safe_w,
+            safe_h,
+            round(safe_dpr, 2),
+            int(draw.get("seq", 0) or 0),
+            int(draw.get("slip_no", 0) or 0),
+            str(draw.get("display_name", "")),
+            str(draw.get("tier", "")),
+            str(draw.get("verse", "")),
+            str(draw.get("do", "")),
+            str(draw.get("dont", "")),
+            str(draw.get("history_note", "")),
+            is_golden,
+            av_ready,
+            str(cfg.get("frame_style", "")),
+            str(cfg.get("bg_color", "")),
+            str(cfg.get("border_color", "")),
+            str(cfg.get("accent_color", "")),
+            str(cfg.get("text_color", "")),
+            str(cfg.get("muted_color", "")),
+            str(cfg.get("shrine_title", "")),
+            int(cfg.get("bg_opacity", 97) or 97),
+            font_family,
+        )
+
+    cached = _FORTUNE_FACE_CACHE.get(key)
+    if cached is not None and not cached.isNull():
+        return cached
+
+    pix = QPixmap(int(math.ceil(safe_w * safe_dpr)), int(math.ceil(safe_h * safe_dpr)))
+    pix.setDevicePixelRatio(safe_dpr)
+    pix.fill(Qt.transparent)
+    pp = QPainter(pix)
+    pp.setRenderHint(QPainter.Antialiasing, True)
+    pp.setRenderHint(QPainter.TextAntialiasing, True)
+    face_r = QRectF(0.0, 0.0, float(safe_w), float(safe_h))
+    if kind == "back":
+        tier_fg, _ = _tier_colors(str(draw.get("tier", "大吉")), is_golden=is_golden)
+        _draw_woodblock_back(pp, face_r, tier_fg, str(cfg.get("bg_color", "#f5f2ea")), is_golden, font_family)
+    else:
+        _render_fortune_front_face(pp, face_r, draw, cfg)
+    pp.end()
+    _FORTUNE_FACE_CACHE.set(key, pix)
+    return pix
+
+
+def render_fortune_slip(
+    p: QPainter,
+    rect: QRectF,
+    draw: Optional[dict],
+    cfg: dict,
+    now_t: float,
+    show_idle_placeholder: bool = False,
+    dpr: float = 1.0,
+) -> None:
+    p.setRenderHint(QPainter.Antialiasing, True)
+    p.setRenderHint(QPainter.TextAntialiasing, True)
+
+    font_family = str(cfg.get("font_family") or resolve_bundled_default_font())
+    bg_hex = str(cfg.get("bg_color", "#f5f2ea"))
+    bd_hex = str(cfg.get("border_color", "#c6bfb2"))
+    acc_hex = str(cfg.get("accent_color", "#a8383b"))
+    txt_hex = str(cfg.get("text_color", "#1c1b19"))
+    mut_hex = str(cfg.get("muted_color", "#746e64"))
+    frame_style = str(cfg.get("frame_style", "ed_gallery"))
+    bg_op = max(40, min(100, int(cfg.get("bg_opacity", 97) or 97)))
+    shrine_title = str(cfg.get("shrine_title", "今日命運籤詩亭") or "今日命運籤詩亭")
+
+    if draw is None:
+        if show_idle_placeholder:
+            r = rect.adjusted(14, 14, -14, -14)
+            draw_jp_card_frame(p, r, frame_style=frame_style, bg_color=bg_hex, bg_alpha=int(bg_op * 2.55), border_color=bd_hex, accent_color=acc_hex)
+            p.setPen(QColor(txt_hex))
+            p.setFont(QFont(font_family, 13, QFont.Bold))
+            p.drawText(r.adjusted(20, 40, -20, -60), Qt.AlignCenter, shrine_title)
+            p.setPen(QColor(mut_hex))
+            p.setFont(QFont(font_family, 9))
+            cmd = str(cfg.get("command", "!抽籤"))
+            p.drawText(r.adjusted(20, 96, -20, -20), Qt.AlignCenter | Qt.TextWordWrap, f"聊天室輸入 {cmd}\n抽出結合觀眾履歷的今日運勢籤")
+        return
+
+    elapsed = max(0.0, now_t - float(draw.get("started_at", now_t)))
+    total_dur = max(1.0, float(draw.get("total_duration", 8.5)))
+    enter_t = min(1.0, elapsed / 0.30)
+    enter_e = 1.0 - (1.0 - enter_t) ** 3
+    exit_a = 1.0 if elapsed < total_dur - 0.55 else max(0.0, (total_dur - elapsed) / 0.55)
+    alpha = max(0.0, min(1.0, enter_e * exit_a))
+    if alpha <= 0.01:
+        return
+
+    # 絲滑 3D 水平翻牌動畫（0.28s ~ 0.90s，附帶微幅立體浮起感；使用離屏快取貼圖零卡頓）
+    flip_progress = max(0.0, min(1.0, (elapsed - 0.28) / 0.62))
+    flip_e = 0.5 - 0.5 * math.cos(flip_progress * math.pi)
+    cos_val = math.cos(flip_e * math.pi)  # 1 -> 0 -> -1
+    show_back = cos_val > 0.0
+    scale_x = max(0.025, abs(cos_val))
+    scale_y = 1.0 + 0.032 * math.sin(flip_e * math.pi)
+
+    slide_y = (1.0 - enter_e) * 24.0 + (1.0 - exit_a) * 18.0
+    is_golden = bool(draw.get("is_golden", False))
+
+    card_w = max(80.0, rect.width() - 24.0)
+    card_h = max(80.0, rect.height() - 24.0)
+    face_pix = _get_cached_face_pixmap("back" if show_back else "front", int(round(card_w)), int(round(card_h)), dpr, draw, cfg)
+
+    p.save()
+    p.setOpacity(alpha)
+    p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+    cx = rect.center().x()
+    cy = rect.center().y() + slide_y
+    p.translate(cx, cy)
+    p.scale(scale_x, scale_y)
+    target_r = QRectF(-card_w * 0.5, -card_h * 0.5, card_w, card_h)
+    p.drawPixmap(target_r, face_pix, QRectF(0.0, 0.0, face_pix.width(), face_pix.height()))
+
+    # 金箔掃光微效（僅特等籤翻開後，單次線性漸層疊加，幾乎零耗能）
+    if (not show_back) and is_golden and flip_progress >= 1.0:
+        inner = target_r.adjusted(12, 12, -12, -12)
+        shimmer_t = ((elapsed - 0.90) % 2.6) / 2.6
+        sx = inner.left() + inner.width() * shimmer_t
+        sg = QLinearGradient(sx - 34, inner.top(), sx + 34, inner.bottom())
+        sg.setColorAt(0.0, QColor(235, 220, 185, 0))
+        sg.setColorAt(0.5, QColor(235, 220, 185, 36))
+        sg.setColorAt(1.0, QColor(235, 220, 185, 0))
+        p.setPen(Qt.NoPen)
+        p.setBrush(sg)
+        p.drawRect(inner)
 
     p.restore()
 
@@ -715,8 +789,15 @@ class OBSFortuneWindow(QWidget):
         self._timer.timeout.connect(self._tick)
         self._timer.start(16)
 
-        self.engine.queue_updated.connect(self.update)
-        self.engine.config_changed.connect(self.update)
+        self.engine.queue_updated.connect(self._on_queue_or_cfg_changed)
+        self.engine.config_changed.connect(self._on_queue_or_cfg_changed)
+
+    def _on_queue_or_cfg_changed(self) -> None:
+        if self._timer.interval() != 16:
+            self._timer.setInterval(16)
+        if not self._timer.isActive():
+            self._timer.start(16)
+        self.update()
 
     def _tick(self) -> None:
         self.engine.advance_if_done()
@@ -725,8 +806,33 @@ class OBSFortuneWindow(QWidget):
         if not in_intro and not self._intro_cleared:
             self._intro_cleared = True
             self.update()
-        elif self.engine.active_draw is not None or self._hover_in or in_intro:
-            self.update()
+
+        draw = self.engine.active_draw
+        if draw is not None:
+            elapsed = max(0.0, now - float(draw.get("started_at", now)))
+            total_dur = max(1.0, float(draw.get("total_duration", 8.5)))
+            in_motion = (elapsed <= 1.05) or (elapsed >= total_dur - 0.65)
+            if in_motion:
+                if self._timer.interval() != 16:
+                    self._timer.setInterval(16)
+                self.update()
+            elif draw.get("is_golden", False):
+                if self._timer.interval() != 33:
+                    self._timer.setInterval(33)
+                self.update()
+            else:
+                # 靜態閱讀停留期不重複繪製，僅以 100ms 檢查何時開始淡出
+                if self._timer.interval() != 100:
+                    self._timer.setInterval(100)
+            return
+
+        if in_intro:
+            if self._timer.interval() != 200:
+                self._timer.setInterval(200)
+            return
+
+        # 完全待機時停止計時器（0% 背景 CPU）
+        self._timer.stop()
 
     def enterEvent(self, event) -> None:
         self._hover_in = True
@@ -794,6 +900,7 @@ class OBSFortuneWindow(QWidget):
             self.engine.cfg(),
             now,
             show_idle_placeholder=show_guide,
+            dpr=float(self.devicePixelRatioF()),
         )
         if show_guide:
             p.setPen(QPen(QColor(175, 170, 160, 130), 1.0, Qt.DashLine))

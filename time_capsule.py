@@ -647,8 +647,15 @@ class OBSTimeCapsuleWindow(QWidget):
         self._timer.timeout.connect(self._tick)
         self._timer.start(16)
 
-        self.engine.queue_updated.connect(self.update)
-        self.engine.config_changed.connect(self.update)
+        self.engine.queue_updated.connect(self._on_queue_or_cfg_changed)
+        self.engine.config_changed.connect(self._on_queue_or_cfg_changed)
+
+    def _on_queue_or_cfg_changed(self) -> None:
+        if self._timer.interval() != 16:
+            self._timer.setInterval(16)
+        if not self._timer.isActive():
+            self._timer.start(16)
+        self.update()
 
     def _tick(self) -> None:
         self.engine.advance_if_done()
@@ -657,8 +664,27 @@ class OBSTimeCapsuleWindow(QWidget):
         if not in_intro and not self._intro_cleared:
             self._intro_cleared = True
             self.update()
-        elif self.engine.active_event is not None or self._hover_in or in_intro:
-            self.update()
+
+        ev = self.engine.active_event
+        if ev is not None:
+            elapsed = max(0.0, now - float(ev.get("started_at", now)))
+            total_dur = max(1.0, float(ev.get("total_duration", 10.0)))
+            in_motion = (elapsed <= 1.75) or (elapsed >= total_dur - 0.75)
+            if in_motion:
+                if self._timer.interval() != 16:
+                    self._timer.setInterval(16)
+                self.update()
+            else:
+                if self._timer.interval() != 100:
+                    self._timer.setInterval(100)
+            return
+
+        if in_intro:
+            if self._timer.interval() != 200:
+                self._timer.setInterval(200)
+            return
+
+        self._timer.stop()
 
     def enterEvent(self, event) -> None:
         self._hover_in = True

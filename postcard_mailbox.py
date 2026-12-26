@@ -1,8 +1,8 @@
 """
-「深夜電台觀眾明信片信箱」— 審核制投稿展示 ＋ 實體郵戳與蓋章已讀動畫 (YTSC Studio v1.1)：
-1. PostcardMailboxEngine — 收集聊天室 !投稿（與可選 SC 留言）進入待審信箱，不亂噴上畫面；由主播挑選抽出展示並蓋章已讀
+「深夜電台觀眾明信片信箱」— 審核制投稿展示 ＋ 實體郵戳與蓋章已回復動畫 (YTSC Studio v1.1)：
+1. PostcardMailboxEngine — 收集聊天室 !投稿（與可選 SC 留言）進入待審信箱，不亂噴上畫面；由主播挑選抽出展示並蓋章「已回復」
 2. OBSPostcardWindow     — 60 FPS 齒孔郵票＋波浪郵戳實體明信片 OBS 浮窗（[OBS 畫面] 觀眾明信片信箱）
-3. PostcardMailboxDialog — 待審信箱／已讀典藏管理、即時預覽、一鍵抽出、蓋章已讀收起與匯出 960×600 高解析明信片 PNG
+3. PostcardMailboxDialog — 待審信箱／已回復典藏管理、即時預覽、一鍵抽出與蓋章「已回復」收起
 """
 from datetime import datetime
 import math
@@ -15,18 +15,17 @@ from PyQt5.QtCore import QObject, QPoint, QPointF, QRectF, Qt, QTimer, pyqtSigna
 from PyQt5.QtGui import (
     QColor,
     QFont,
+    QFontMetricsF,
     QIcon,
     QPainter,
     QPainterPath,
     QPen,
-    QPixmap,
 )
 from PyQt5.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
     QDialog,
-    QFileDialog,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -82,7 +81,7 @@ def get_postcard_cfg(main_app) -> dict:
         "command": "!投稿, !明信片",
         "auto_collect_sc": True,
         "station_title": "LATE NIGHT RADIO",
-        "stamp_label": "已讀 · READ",
+        "stamp_label": "已回復",
         "stamp_color": "#b03a3e",
         "frame_style": "ed_gallery",
         "bg_color": "#f5f2ea",
@@ -96,6 +95,8 @@ def get_postcard_cfg(main_app) -> dict:
     for k, v in defaults.items():
         if k not in cfg:
             cfg[k] = v
+    if cfg.get("stamp_label") == "已讀 · READ":
+        cfg["stamp_label"] = "已回復"
     return cfg
 
 
@@ -333,21 +334,75 @@ def _draw_postmark(p: QPainter, center: QPointF, date_str: str, station: str, in
     p.restore()
 
 
+def _wrap_text_to_lines(text: str, fm: QFontMetricsF, max_w: float, max_lines: int) -> List[str]:
+    """依精準字寬分行（支援中英混排與換行），讓每一行都能嚴絲合縫對齊信紙橫線。"""
+    if max_w <= 20.0 or max_lines <= 0:
+        return []
+    lines: List[str] = []
+    paragraphs = str(text or "").replace("\r\n", "\n").split("\n")
+    for para in paragraphs:
+        if not para:
+            lines.append("")
+            continue
+        cur = ""
+        i = 0
+        n = len(para)
+        while i < n:
+            ch = para[i]
+            # 連續英文／數字詞組盡量不從中間折斷
+            if ch.isascii() and ch.isalnum():
+                j = i + 1
+                while j < n and para[j].isascii() and (para[j].isalnum() or para[j] in ("'", "-", ".")):
+                    j += 1
+                tok = para[i:j]
+                i = j
+            else:
+                tok = ch
+                i += 1
+            cand = cur + tok
+            if fm.horizontalAdvance(cand) <= max_w:
+                cur = cand
+            else:
+                if cur:
+                    lines.append(cur.rstrip())
+                    cur = tok.lstrip()
+                    # 若單一長英文單字本身就超寬，逐字切開
+                    while cur and fm.horizontalAdvance(cur) > max_w:
+                        cut = 1
+                        while cut < len(cur) and fm.horizontalAdvance(cur[: cut + 1]) <= max_w:
+                            cut += 1
+                        lines.append(cur[:cut])
+                        cur = cur[cut:]
+                else:
+                    # 單字元也超寬時保底推進
+                    lines.append(tok)
+                    cur = ""
+        if cur or not lines:
+            lines.append(cur.rstrip())
+
+    if len(lines) > max_lines:
+        lines = lines[:max_lines]
+        last = lines[-1]
+        while last and fm.horizontalAdvance(last + "…") > max_w:
+            last = last[:-1]
+        lines[-1] = (last or "") + "…"
+    return lines
+
+
 def _draw_read_stamp(p: QPainter, center: QPointF, label: str, color_hex: str, anim_t: float, font_family: str) -> None:
-    """紅墨「已讀」印章落印彈性動畫"""
+    """紅墨「已回復」印章落印彈性動畫（嚴格乘上父層透明度，退場時跟著卡片同步淡出）"""
     t = max(0.0, min(1.0, anim_t))
-    # 從 1.7 倍快速縮放到 1.0 並帶輕微回彈
     if t < 0.45:
         u = t / 0.45
         sc = 1.72 - 0.78 * (u ** 2)
     else:
         u = (t - 0.45) / 0.55
-        sc = 0.94 + 0.06 * (1.0 - math.cos(u * math.pi)) * 0.5 + 0.06 * u
         sc = min(1.02, 0.94 + 0.06 * math.sin(u * math.pi * 0.5))
     alpha = min(0.92, t * 3.5)
 
     p.save()
-    p.setOpacity(alpha)
+    # 乘上外層卡片的透明度，確保卡片淡出時紅章同步平順消失
+    p.setOpacity(p.opacity() * alpha)
     p.translate(center)
     p.rotate(-11.5)
     p.scale(sc, sc)
@@ -355,34 +410,18 @@ def _draw_read_stamp(p: QPainter, center: QPointF, label: str, color_hex: str, a
     col = QColor(color_hex)
     if not col.isValid():
         col = QColor("#b03a3e")
-    box = QRectF(-66, -24, 132, 48)
-    p.setPen(QPen(col, 2.8))
+    txt = (label or "已回復").strip()
+    box_w = max(108.0, min(168.0, len(txt) * 20.0 + 44.0))
+    box = QRectF(-box_w * 0.5, -23.0, box_w, 46.0)
+    p.setPen(QPen(col, 2.6))
     p.setBrush(QColor(col.red(), col.green(), col.blue(), 18))
     p.drawRoundedRect(box, 4.0, 4.0)
     p.setPen(QPen(col, 1.0))
     p.drawRoundedRect(box.adjusted(4, 4, -4, -4), 2.0, 2.0)
 
     p.setFont(QFont(font_family, 13, QFont.Bold))
-    p.drawText(box, Qt.AlignCenter, label or "已讀 · READ")
+    p.drawText(box, Qt.AlignCenter, txt)
     p.restore()
-
-
-def render_postcard_pixmap(card: dict, cfg: dict, width: int = 960, height: int = 600, stamped: bool = False) -> QPixmap:
-    pix = QPixmap(width, height)
-    pix.fill(Qt.transparent)
-    p = QPainter(pix)
-    render_postcard_scene(
-        p,
-        QRectF(0, 0, width, height),
-        card,
-        cfg,
-        enter_t=1.0,
-        stamp_t=1.0 if stamped else None,
-        exit_a=1.0,
-        show_idle_placeholder=False,
-    )
-    p.end()
-    return pix
 
 
 def render_postcard_scene(
@@ -407,7 +446,7 @@ def render_postcard_scene(
     frame_style = str(cfg.get("frame_style", "ed_gallery"))
     bg_op = max(40, min(100, int(cfg.get("bg_opacity", 97) or 97)))
     station = str(cfg.get("station_title", "LATE NIGHT RADIO") or "LATE NIGHT RADIO")
-    stamp_label = str(cfg.get("stamp_label", "已讀 · READ") or "已讀 · READ")
+    stamp_label = str(cfg.get("stamp_label", "已回復") or "已回復")
     stamp_color = str(cfg.get("stamp_color", "#b03a3e") or "#b03a3e")
 
     if card is None:
@@ -479,20 +518,29 @@ def render_postcard_scene(
     p.setPen(QPen(QColor(bd_hex), 1.0))
     p.drawLine(QPointF(inner.left() + 18, sep_y), QPointF(inner.right() - 18, sep_y))
 
-    # 明信片淡橫線書寫區
-    body_r = QRectF(inner.left() + 20, sep_y + 14 * scale, inner.width() - 40, inner.bottom() - sep_y - 42 * scale)
-    line_pen = QPen(QColor(bd_hex), 0.65, Qt.DotLine)
-    p.setPen(line_pen)
-    line_step = max(24.0, 28.0 * scale)
-    ly = body_r.top() + line_step
-    while ly < body_r.bottom() - 4:
-        p.drawLine(QPointF(body_r.left(), ly), QPointF(body_r.right(), ly))
-        ly += line_step
+    # 明信片淡橫線書寫區（精準依字體高度排版，讓每一行字穩穩落在橫線上）
+    body_r = QRectF(inner.left() + 20, sep_y + 10 * scale, inner.width() - 40, inner.bottom() - sep_y - 38 * scale)
+    msg_font = QFont(font_family, max(11, int(13 * scale)))
+    fm = QFontMetricsF(msg_font)
+    line_step = max(28.0, math.ceil(fm.height() * 1.48))
+    num_rules = max(1, int(body_r.height() // line_step))
 
-    # 明信片內文
+    line_pen = QPen(QColor(bd_hex), 0.7, Qt.DotLine)
+    p.setPen(line_pen)
+    for i in range(num_rules):
+        ly = body_r.top() + (i + 1) * line_step
+        p.drawLine(QPointF(body_r.left(), ly), QPointF(body_r.right(), ly))
+
+    # 逐行對齊橫線繪製內文（基線緊貼每條點線上方）
+    wrapped_lines = _wrap_text_to_lines(str(card.get("message", "")), fm, body_r.width() - 4.0, num_rules)
     p.setPen(QColor(txt_hex))
-    p.setFont(QFont(font_family, max(11, int(13 * scale))))
-    p.drawText(body_r, Qt.AlignLeft | Qt.AlignTop | Qt.TextWordWrap, str(card.get("message", "")))
+    p.setFont(msg_font)
+    baseline_lift = max(4.5, fm.descent() + 3.0)
+    for i, line_txt in enumerate(wrapped_lines):
+        if not line_txt:
+            continue
+        rule_y = body_r.top() + (i + 1) * line_step
+        p.drawText(QPointF(body_r.left() + 2.0, rule_y - baseline_lift), line_txt)
 
     # 底部小字
     p.setPen(QColor(mut_hex))
@@ -544,8 +592,13 @@ class OBSPostcardWindow(QWidget):
         self._timer.timeout.connect(self._tick)
         self._timer.start(16)
 
-        self.engine.stage_updated.connect(self.update)
-        self.engine.config_changed.connect(self.update)
+        self.engine.stage_updated.connect(self._on_stage_or_cfg_changed)
+        self.engine.config_changed.connect(self._on_stage_or_cfg_changed)
+
+    def _on_stage_or_cfg_changed(self) -> None:
+        if not self._timer.isActive():
+            self._timer.start(16)
+        self.update()
 
     def _tick(self) -> None:
         self.engine.step_animation()
@@ -554,8 +607,27 @@ class OBSPostcardWindow(QWidget):
         if not in_intro and not self._intro_cleared:
             self._intro_cleared = True
             self.update()
-        elif self.engine.on_air_card is not None or self._hover_in or in_intro:
-            self.update()
+
+        card = self.engine.on_air_card
+        if card is not None:
+            entering = (now - self.engine.on_air_started) < 0.55
+            stamping = self.engine.stamp_started is not None
+            if entering or stamping:
+                if self._timer.interval() != 16:
+                    self._timer.setInterval(16)
+                self.update()
+                return
+            # 靜態停留展示期間不再每秒 60 次無意義重繪，切為省電待機
+            self._timer.stop()
+            return
+
+        if in_intro:
+            if self._timer.interval() != 200:
+                self._timer.setInterval(200)
+            return
+
+        # 完全待機且無動畫時停止計時器（零背景 CPU 耗能）
+        self._timer.stop()
 
     def enterEvent(self, event) -> None:
         self._hover_in = True
@@ -600,7 +672,7 @@ class OBSPostcardWindow(QWidget):
 
     def contextMenuEvent(self, event) -> None:
         menu = QMenu(self)
-        act_stamp = menu.addAction("蓋章已讀並收起")
+        act_stamp = menu.addAction("蓋章「已回復」並收起")
         act_clear = menu.addAction("直接收回畫面")
         menu.addSeparator()
         act_close = menu.addAction("關閉明信片浮窗")
@@ -663,6 +735,8 @@ class _PostcardPreviewWidget(QWidget):
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setRenderHint(QPainter.TextAntialiasing, True)
         card = self._card or {
             "id": 1,
             "display_name": "深夜聽眾A",
@@ -674,9 +748,15 @@ class _PostcardPreviewWidget(QWidget):
             "time_str": datetime.now().strftime("%H:%M"),
             "status": "pending",
         }
+        vw, vh = 620.0, 365.0
+        sc = min(max(1, self.width()) / vw, max(1, self.height()) / vh)
+        ox = (self.width() - vw * sc) * 0.5
+        oy = (self.height() - vh * sc) * 0.5
+        p.translate(ox, oy)
+        p.scale(sc, sc)
         render_postcard_scene(
             p,
-            QRectF(0, 0, self.width(), self.height()),
+            QRectF(0, 0, vw, vh),
             card,
             self.engine.cfg(),
             enter_t=1.0,
@@ -724,7 +804,7 @@ class PostcardMailboxDialog(QDialog):
         tv.setSpacing(2)
         t_lbl = QLabel("深夜電台「觀眾明信片信箱」")
         t_lbl.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {TEXT_PRIMARY};")
-        s_lbl = QLabel("觀眾投稿先進後台審核信箱，主播挑選後抽出展示於 OBS；唸完一鍵「蓋章已讀」並可匯出紀念明信片。")
+        s_lbl = QLabel("觀眾投稿先進後台審核信箱，主播挑選後抽出展示於 OBS；唸完一鍵蓋章「已回復」並平滑淡出。")
         s_lbl.setStyleSheet(f"font-size: 12px; color: {TEXT_SUB};")
         tv.addWidget(t_lbl)
         tv.addWidget(s_lbl)
@@ -756,7 +836,7 @@ class PostcardMailboxDialog(QDialog):
         l_top.addStretch()
         self.cmb_box = QComboBox()
         self.cmb_box.addItem("待審信箱", "pending")
-        self.cmb_box.addItem("已讀典藏", "archived")
+        self.cmb_box.addItem("已回復典藏", "archived")
         self.cmb_box.addItem("全部來信", "all")
         self.cmb_box.currentIndexChanged.connect(self.refresh_inbox)
         l_top.addWidget(self.cmb_box)
@@ -775,7 +855,7 @@ class PostcardMailboxDialog(QDialog):
         b_show.setStyleSheet(SUCCESS_BTN_STYLE)
         b_show.clicked.connect(self._on_show_selected)
 
-        b_stamp = QPushButton(" 蓋章已讀收起")
+        b_stamp = QPushButton(" 蓋章「已回復」收起")
         b_stamp.setIcon(get_duotone_icon("check", 14, "amber"))
         b_stamp.setFixedHeight(34)
         b_stamp.setStyleSheet(AMBER_BTN_STYLE)
@@ -818,12 +898,6 @@ class PostcardMailboxDialog(QDialog):
         p_lbl.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {TEXT_PRIMARY};")
         p_hdr.addWidget(p_lbl)
         p_hdr.addStretch()
-        b_export = QPushButton(" 匯出此明信片 PNG")
-        b_export.setIcon(get_duotone_icon("download", 14, "blue"))
-        b_export.setFixedHeight(28)
-        b_export.setStyleSheet(PRIMARY_BTN_STYLE)
-        b_export.clicked.connect(self._on_export_png)
-        p_hdr.addWidget(b_export)
         pv.addLayout(p_hdr)
 
         self.preview = _PostcardPreviewWidget(self.engine, self)
@@ -854,7 +928,7 @@ class PostcardMailboxDialog(QDialog):
         cv.addLayout(r1)
 
         r2 = QHBoxLayout()
-        r2.addWidget(QLabel("已讀印章字："))
+        r2.addWidget(QLabel("紅章文字："))
         self.in_stamp = QLineEdit()
         self.in_stamp.textChanged.connect(self._save)
         r2.addWidget(self.in_stamp, 1)
@@ -878,7 +952,7 @@ class PostcardMailboxDialog(QDialog):
         self.chk_sc.setChecked(bool(cfg.get("auto_collect_sc", True)))
         self.in_cmd.setText(str(cfg.get("command", "!投稿, !明信片")))
         self.in_station.setText(str(cfg.get("station_title", "LATE NIGHT RADIO")))
-        self.in_stamp.setText(str(cfg.get("stamp_label", "已讀 · READ")))
+        self.in_stamp.setText(str(cfg.get("stamp_label", "已回復")))
         fi = self.cmb_frame.findData(str(cfg.get("frame_style", "ed_gallery")))
         if fi >= 0:
             self.cmb_frame.setCurrentIndex(fi)
@@ -891,7 +965,7 @@ class PostcardMailboxDialog(QDialog):
         cfg["auto_collect_sc"] = self.chk_sc.isChecked()
         cfg["command"] = self.in_cmd.text().strip() or "!投稿"
         cfg["station_title"] = self.in_station.text().strip() or "LATE NIGHT RADIO"
-        cfg["stamp_label"] = self.in_stamp.text().strip() or "已讀 · READ"
+        cfg["stamp_label"] = self.in_stamp.text().strip() or "已回復"
         cfg["frame_style"] = str(self.cmb_frame.currentData() or "ed_gallery")
         self.preview.update()
         self.engine.config_changed.emit()
@@ -906,7 +980,7 @@ class PostcardMailboxDialog(QDialog):
             cards = [c for c in self.engine.inbox if c.get("status") == mode]
         self._shown_cards = cards
         pend_n = sum(1 for c in self.engine.inbox if c.get("status") == "pending")
-        self.lbl_inbox.setText(f"待審信箱（待讀 {pend_n} / 總計 {len(self.engine.inbox)}）")
+        self.lbl_inbox.setText(f"待審信箱（待審 {pend_n} / 總計 {len(self.engine.inbox)}）")
 
         prev_sel_id = None
         cur_row = self.list_inbox.currentRow()
@@ -917,7 +991,7 @@ class PostcardMailboxDialog(QDialog):
         sel_idx = 0
         for idx, c in enumerate(cards):
             tag = "[SC] " if c.get("is_sc") else ""
-            st = "[已讀] " if c.get("status") == "archived" else ""
+            st = "[已回復] " if c.get("status") == "archived" else ""
             snippet = str(c.get("message", "")).replace("\n", " ")
             if len(snippet) > 34:
                 snippet = snippet[:34] + "..."
@@ -962,19 +1036,6 @@ class PostcardMailboxDialog(QDialog):
         card = self._selected_card()
         if card:
             self.engine.delete_card(card["id"])
-
-    def _on_export_png(self) -> None:
-        card = self._selected_card() or self.engine.on_air_card
-        if not card:
-            return
-        default_name = f"postcard_{card.get('id', 1):03d}_{card.get('display_name', 'viewer')}.png"
-        path, _ = QFileDialog.getSaveFileName(self, "匯出觀眾明信片 PNG", default_name, "PNG 圖片 (*.png)")
-        if not path:
-            return
-        pix = render_postcard_pixmap(card, self.engine.cfg(), width=960, height=600, stamped=(card.get("status") == "archived"))
-        pix.save(path, "PNG")
-        if self.main_app and hasattr(self.main_app, "show_toast"):
-            self.main_app.show_toast("已匯出高解析明信片 PNG")
 
     def update_obs_btn_state(self, is_open: bool) -> None:
         if is_open:

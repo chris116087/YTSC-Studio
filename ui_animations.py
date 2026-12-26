@@ -85,42 +85,14 @@ class SidebarNavIndicator(QWidget):
 
 
 # ==========================================
-# 2. 分頁淡入轉場（播完自動卸除 Effect 維持字體銳利）
+# 2. 分頁切換（避免大頁 QGraphicsOpacityEffect 造成軟體合成掉幀，切頁即時到位）
 # ==========================================
 def animate_page_fade(widget: QWidget, duration_ms: int = 190) -> None:
-    if widget is None or not _ANIMATIONS_ENABLED:
+    if widget is None:
         return
     try:
-        old_anim = getattr(widget, "_fade_anim", None)
-        if old_anim is not None:
-            try:
-                old_anim.stop()
-            except RuntimeError:
-                pass
-        eff = QGraphicsOpacityEffect(widget)
-        eff.setOpacity(0.18)
-        widget.setGraphicsEffect(eff)
-
-        anim = QPropertyAnimation(eff, b"opacity", widget)
-        anim.setDuration(duration_ms)
-        anim.setStartValue(0.18)
-        anim.setEndValue(1.0)
-        anim.setEasingCurve(QEasingCurve.OutCubic)
-
-        w_ref = weakref.ref(widget)
-
-        def _cleanup():
-            w = w_ref()
-            if w is not None:
-                try:
-                    if w.graphicsEffect() is eff:
-                        w.setGraphicsEffect(None)
-                except RuntimeError:
-                    pass
-
-        anim.finished.connect(_cleanup)
-        widget._fade_anim = anim
-        anim.start()
+        if widget.graphicsEffect() is not None:
+            widget.setGraphicsEffect(None)
     except RuntimeError:
         pass
 

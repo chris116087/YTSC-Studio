@@ -79,7 +79,6 @@ from auto_updater import (
 from backup_manager import BackupManager, BackupManagerDialog
 from bgm_player import BgmAudioEngine, BgmManagerDialog, SidebarBgmMiniCard
 from checkin_system import CheckinEngine, CheckinManagerDialog, OBSCheckinOverlayWindow, get_checkin_cfg
-from raid_auction import OBSRaidAuctionWindow, RaidAuctionDialog, RaidAuctionEngine
 from stream_newspaper import StreamNewspaperDialog
 from terrarium_wall import OBSTerrariumWindow, TerrariumEngine, TerrariumManagerDialog
 from vibe_seismograph import OBSVibeSeismographWindow, VibeSeismographDialog, VibeSeismographEngine
@@ -409,7 +408,6 @@ class LaunchPresetDialog(QDialog):
             ("open_wheel", "開啟幸運轉盤與扭蛋 (OBS)"),
             ("open_vibe", "開啟直播情緒心電圖 (OBS)"),
             ("open_terrarium", "開啟觀眾共創生態瓶 (OBS)"),
-            ("open_raid", "開啟共鬥魔王與 SC 競標 (OBS)"),
             ("open_lightstick", "開啟歌回應援手燈海 (OBS)"),
             ("open_time_capsule", "開啟觀眾時光膠囊 (OBS)"),
             ("open_postcard", "開啟觀眾明信片信箱 (OBS)"),
@@ -458,7 +456,6 @@ DEFAULT_TOOLS_ORDER = [
     "vibe",
     "wheel",
     "interactive",
-    "raid_auction",
     "fortune_shrine",
     "lightstick_sea",
     "checkin",
@@ -484,7 +481,6 @@ TOOL_CATEGORY_MAP = {
     "vibe": "core",
     "wheel": "interactive",
     "interactive": "interactive",
-    "raid_auction": "interactive",
     "fortune_shrine": "interactive",
     "lightstick_sea": "interactive",
     "checkin": "community",
@@ -852,8 +848,6 @@ class SCApp(QWidget):
         self.vibe_obs_window = None
         self.terrarium_window = None
         self.terrarium_obs_window = None
-        self.raid_window = None
-        self.raid_obs_window = None
         self.lightstick_window = None
         self.lightstick_obs_window = None
         self.time_capsule_window = None
@@ -869,7 +863,6 @@ class SCApp(QWidget):
         self.wheel_engine = WheelEngine(self)
         self.vibe_engine = VibeSeismographEngine(self)
         self.terrarium_engine = TerrariumEngine(self)
-        self.raid_engine = RaidAuctionEngine(self)
         self.lightstick_engine = LightstickSeaEngine(self)
         self.time_capsule_engine = TimeCapsuleEngine(self)
         self.postcard_engine = PostcardMailboxEngine(self)
@@ -925,8 +918,6 @@ class SCApp(QWidget):
         self.resize(1180, 920)
 
         self.load_config()
-        if getattr(self, "raid_engine", None) is not None:
-            self.raid_engine._sync_from_cfg()
         try:
             from icons import set_icon_theme_mode
             set_icon_theme_mode(self.ui_theme)
@@ -1781,7 +1772,7 @@ class SCApp(QWidget):
             "tools",
             "amber",
         )
-        self.btn_tools_customize = QPushButton(" 自訂工具箱 (16/16)")
+        self.btn_tools_customize = QPushButton(" 自訂工具箱 (15/15)")
         self.btn_tools_customize.setIcon(get_duotone_icon("settings", 15, "amber"))
         self.btn_tools_customize.setIconSize(QSize(15, 15))
         self.btn_tools_customize.setFixedHeight(36)
@@ -1950,7 +1941,7 @@ class SCApp(QWidget):
         vb_row.addWidget(self.btn_vibe_obs, 1)
         vbv.addLayout(vb_row)
 
-        # === 互動企劃 (5) ===
+        # === 互動企劃 (4) ===
         card_wheel, whv = _make_tool_card(
             "wheel", "sparkle", "purple", "幸運轉盤與 SC 扭蛋", TEXT_PRIMARY,
             "自訂選項佔比與扇形配色、多組方案、十連抽揭曉，並支援斗內動畫播畢自動淡入開轉。",
@@ -1974,18 +1965,6 @@ class SCApp(QWidget):
         inter_row.addWidget(self.btn_inter_settings, 1)
         inter_row.addWidget(self.btn_inter_obs, 1)
         iv.addLayout(inter_row)
-
-        card_raid, rdv = _make_tool_card(
-            "raid_auction", "crown", "purple", "共鬥魔王 / SC 競標台", TEXT_PRIMARY,
-            "雙模式互動浮窗：發 !應援 集體討伐魔王與 MVP 結算，或開啟限時防偷塔 SC 競標點歌台。",
-        )
-        rd_row = QHBoxLayout()
-        rd_row.setSpacing(10)
-        self.btn_raid_mgr = _cfg_btn("魔王 / 競標控制", self.open_raid_manager)
-        self.btn_raid_obs = _act_btn("開啟對決浮窗 (OBS)", self.toggle_raid_obs, PURPLE_BTN_STYLE, "play", "purple")
-        rd_row.addWidget(self.btn_raid_mgr, 1)
-        rd_row.addWidget(self.btn_raid_obs, 1)
-        rdv.addLayout(rd_row)
 
         card_ft, ftv = _make_tool_card(
             "fortune_shrine", "sparkle", "purple", "今日命運籤詩亭", TEXT_PRIMARY,
@@ -2050,7 +2029,7 @@ class SCApp(QWidget):
 
         card_pc, pcv = _make_tool_card(
             "postcard_mailbox", "chat", "blue", "深夜電台觀眾明信片信箱", TEXT_PRIMARY,
-            "審核制投稿信箱：!投稿 或 SC 先進後台待審，主播挑選抽出展示（附齒孔郵票與郵戳），唸完一鍵蓋章已讀。",
+            "審核制投稿信箱：!投稿 或 SC 先進後台待審，主播挑選抽出展示（附齒孔郵票與郵戳），唸完一鍵蓋章「已回復」。",
         )
         pc_row = QHBoxLayout()
         pc_row.setSpacing(10)
@@ -3321,7 +3300,7 @@ class SCApp(QWidget):
         if hasattr(self, "checkin_engine"):
             self.checkin_engine.process_chat_message(data)
 
-        # 餵入 v1.0 互動引擎：情緒心電圖、觀眾共創生態瓶、聊天室共鬥魔王
+        # 餵入 v1.0 互動引擎：情緒心電圖、觀眾共創生態瓶
         _chat_txt = str(data.get("message", "") or "")
         _chat_disp = format_display_name(str(data.get("name", "") or "觀眾"))
         _chat_mem = bool(data.get("is_member", False))
@@ -3329,8 +3308,6 @@ class SCApp(QWidget):
             self.vibe_engine.record_chat(_chat_txt, is_donation=False, est_twd=0)
         if getattr(self, "terrarium_engine", None) is not None:
             self.terrarium_engine.handle_chat_message(vkey, _chat_disp, _chat_txt, is_member=_chat_mem)
-        if getattr(self, "raid_engine", None) is not None:
-            self.raid_engine.handle_chat_message(_chat_disp, _chat_txt, is_member=_chat_mem)
 
         # 餵入 v1.1 四大創意互動引擎：歌回應援手燈海、觀眾時光膠囊、深夜明信片信箱、今日命運籤詩亭
         _chat_plat = str(data.get("platform", "YouTube") or "YouTube")
@@ -4054,9 +4031,6 @@ class SCApp(QWidget):
         if p.get("open_terrarium") and not (self.terrarium_obs_window and self.terrarium_obs_window.isVisible()):
             self.toggle_terrarium_obs()
             launched.append("共創生態瓶")
-        if p.get("open_raid") and not (self.raid_obs_window and self.raid_obs_window.isVisible()):
-            self.toggle_raid_obs()
-            launched.append("共鬥魔王/競標")
         if p.get("open_lightstick") and not (self.lightstick_obs_window and self.lightstick_obs_window.isVisible()):
             self.toggle_lightstick_obs()
             launched.append("應援手燈海")
@@ -4352,42 +4326,6 @@ class SCApp(QWidget):
             self.btn_terrarium_obs.setStyleSheet(SUCCESS_BTN_STYLE)
         if self.terrarium_window and self.terrarium_window.isVisible():
             self.terrarium_window.update_obs_btn_state(False)
-
-    def open_raid_manager(self) -> None:
-        if self.raid_window is None or not self.raid_window.isVisible():
-            self.raid_window = RaidAuctionDialog(self, self.raid_engine, parent=self)
-            self.raid_window.update_obs_btn_state(bool(self.raid_obs_window and self.raid_obs_window.isVisible()))
-            self.raid_window.show()
-        else:
-            self.raid_window.raise_()
-            self.raid_window.activateWindow()
-
-    def toggle_raid_obs(self) -> None:
-        if self.raid_obs_window and self.raid_obs_window.isVisible():
-            self._save_window_pos("obs_raid", self.raid_obs_window)
-            self.raid_obs_window.close()
-        else:
-            self.raid_obs_window = OBSRaidAuctionWindow(self, self.raid_engine)
-            self._present_obs_overlay("obs_raid", self.raid_obs_window)
-            is_zh = self.current_lang == "zh"
-            if hasattr(self, "btn_raid_obs"):
-                self.btn_raid_obs.setText(" 關閉對決浮窗" if is_zh else " Close Raid/Auction")
-                self.btn_raid_obs.setIcon(get_duotone_icon("stop", 15, "rose"))
-                self.btn_raid_obs.setStyleSheet(STOP_BTN_STYLE)
-            if self.raid_window and self.raid_window.isVisible():
-                self.raid_window.update_obs_btn_state(True)
-            self.show_toast(f"已開啟浮窗｜OBS 視窗擷取請選：{self.raid_obs_window.windowTitle()}")
-
-    def on_raid_obs_closed(self) -> None:
-        self._save_window_pos("obs_raid", self.raid_obs_window)
-        self.raid_obs_window = None
-        is_zh = self.current_lang == "zh"
-        if hasattr(self, "btn_raid_obs"):
-            self.btn_raid_obs.setText(" 開啟對決浮窗 (OBS)" if is_zh else " Open Raid/Auction (OBS)")
-            self.btn_raid_obs.setIcon(get_duotone_icon("play", 15, "purple"))
-            self.btn_raid_obs.setStyleSheet(PURPLE_BTN_STYLE)
-        if self.raid_window and self.raid_window.isVisible():
-            self.raid_window.update_obs_btn_state(False)
 
     # ==========================================
     # v1.1 四大創意互動工具：應援手燈海 / 時光膠囊 / 明信片信箱 / 命運籤詩亭
@@ -5061,13 +4999,12 @@ class SCApp(QWidget):
                 wcfg["pointer_color"] = chk_data["milestone_color"]
             self.wheel_engine.config_changed.emit()
 
-        # 10~12. v1.0 新增三大 OBS 工具（情緒心電圖、共創生態瓶、共鬥魔王／競標台）同步藝廊紙卡配色與字體
+        # 10~15. 互動 OBS 工具同步藝廊紙卡配色與字體
         if isinstance(chk_data, dict):
             _sync_keys = ("frame_style", "bg_color", "border_color", "accent_color", "text_color", "muted_color", "font_family")
             for _eng_attr in (
                 "vibe_engine",
                 "terrarium_engine",
-                "raid_engine",
                 "lightstick_engine",
                 "time_capsule_engine",
                 "postcard_engine",
@@ -6306,7 +6243,7 @@ class SCApp(QWidget):
             has_pending_alert = bool(self.is_alert_playing or self.alert_queue)
             self.wheel_engine.handle_donation_card(card, wait_for_alert=has_pending_alert)
 
-        # 連動 v1.0 互動引擎：情緒心電圖、共創生態瓶（綻放金箔紙鶴）、共鬥魔王暴擊／SC 競標出價
+        # 連動 v1.0 / v1.1 互動引擎：情緒心電圖、共創生態瓶（綻放金箔紙鶴）、應援手燈海、明信片、命運籤
         _don_name = format_display_name(str(card.get("name", "") or "觀眾"))
         _don_twd = int(card.get("est_twd", 0) or 0)
         _don_msg = str(card.get("raw_msg", "") or "").strip()
@@ -6314,8 +6251,6 @@ class SCApp(QWidget):
             self.vibe_engine.record_chat(_don_msg or "SC 斗內", is_donation=True, est_twd=_don_twd)
         if getattr(self, "terrarium_engine", None) is not None:
             self.terrarium_engine.handle_donation(_don_name, est_twd=_don_twd)
-        if getattr(self, "raid_engine", None) is not None:
-            self.raid_engine.handle_donation(_don_name, est_twd=_don_twd, message=_don_msg)
         if getattr(self, "lightstick_engine", None) is not None:
             self.lightstick_engine.handle_donation(_don_name, est_twd=_don_twd)
         if getattr(self, "postcard_engine", None) is not None:
@@ -6993,7 +6928,6 @@ class SCApp(QWidget):
             ("obs_wheel", self.wheel_obs_window),
             ("obs_vibe", self.vibe_obs_window),
             ("obs_terrarium", self.terrarium_obs_window),
-            ("obs_raid", self.raid_obs_window),
             ("obs_lightstick", self.lightstick_obs_window),
             ("obs_time_capsule", self.time_capsule_obs_window),
             ("obs_postcard", self.postcard_obs_window),
@@ -7023,8 +6957,6 @@ class SCApp(QWidget):
             self.vibe_obs_window,
             self.terrarium_window,
             self.terrarium_obs_window,
-            self.raid_window,
-            self.raid_obs_window,
             self.lightstick_window,
             self.lightstick_obs_window,
             self.time_capsule_window,
@@ -7053,7 +6985,7 @@ class SCApp(QWidget):
                 self.wheel_engine.shutdown()
             except Exception:
                 pass
-        for _eng_attr in ("vibe_engine", "raid_engine"):
+        for _eng_attr in ("vibe_engine",):
             _eng = getattr(self, _eng_attr, None)
             if _eng is not None:
                 try:

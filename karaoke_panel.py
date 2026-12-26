@@ -4039,8 +4039,20 @@ class KaraokeStudioPage(QWidget):
             self.lyrics_preview_list.blockSignals(False)
 
     def _on_sync_tick(self) -> None:
+        playing_or_rec = bool(self.audio.is_playing or self._recording_tap_mode)
+        want_iv = 30 if playing_or_rec else 220
+        if self._sync_timer.interval() != want_iv:
+            self._sync_timer.setInterval(want_iv)
+
         dur = self.audio.duration_ms
         pos = self.audio.position_ms()
+        if not playing_or_rec:
+            idle_sig = (dur, pos, self._active_line_idx, self._line_hidden, self._song_ended)
+            if getattr(self, "_last_idle_sync_sig", None) == idle_sig:
+                return
+            self._last_idle_sync_sig = idle_sig
+        else:
+            self._last_idle_sync_sig = None
 
         if dur > 0:
             self.lbl_cur_time.setText(format_ms_clock(pos))

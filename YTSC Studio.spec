@@ -29,7 +29,6 @@ hiddenimports = [
     'stream_newspaper',
     'vibe_seismograph',
     'terrarium_wall',
-    'raid_auction',
     'lightstick_sea',
     'time_capsule',
     'postcard_mailbox',

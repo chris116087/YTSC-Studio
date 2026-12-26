@@ -331,6 +331,9 @@ class KaraokeAudioEngine(QObject):
         return list(self._spectrum_bars)
 
     def _poll_callback_flags(self) -> None:
+        want_iv = 25 if (self._is_playing or self._fading_out or self._pending_fade_signal or self._pending_eof_signal) else 250
+        if self._poll_timer.interval() != want_iv:
+            self._poll_timer.setInterval(want_iv)
         if self._pending_fade_signal:
             self._pending_fade_signal = False
             self._stop_stream_and_producer()

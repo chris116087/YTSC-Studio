@@ -1434,6 +1434,21 @@ class BgmAudioEngine(QObject):
                 self._pending_all_stopped = True
 
     def _poll_tick(self) -> None:
+        is_busy = bool(
+            self._active_deck is not None
+            or self._fading_decks
+            or self._loading_path
+            or self._dead_decks
+            or self._pending_auto_next
+            or self._pending_all_stopped
+            or self._pending_fade_in_done
+        )
+        want_iv = 30 if is_busy else 250
+        if self._poll_timer.interval() != want_iv:
+            self._poll_timer.setInterval(want_iv)
+        if not is_busy:
+            return
+
         if self._virtual_mode and self.is_audible:
             self._step_virtual_clock()
 

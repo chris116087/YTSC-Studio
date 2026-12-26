@@ -213,6 +213,14 @@ class VibeSeismographEngine(QObject):
         self.bookmarks_changed.emit()
         self.updated.emit()
 
+    def _has_visible_view(self) -> bool:
+        app = self.main_app
+        if app is None:
+            return False
+        obs = getattr(app, "vibe_obs_window", None)
+        dlg = getattr(app, "vibe_window", None)
+        return bool((obs is not None and obs.isVisible()) or (dlg is not None and dlg.isVisible()))
+
     def _on_tick(self) -> None:
         now = time.monotonic()
         # 保留最近 10 秒視窗事件
@@ -221,6 +229,13 @@ class VibeSeismographEngine(QObject):
             self._events.popleft()
 
         n_10s = len(self._events)
+        has_view = self._has_visible_view()
+        want_iv = 110 if (has_view or n_10s > 0 or self._pulse_impulse >= 0.005) else 350
+        if self._tick_timer.interval() != want_iv:
+            self._tick_timer.setInterval(want_iv)
+        if not has_view and n_10s == 0 and self._pulse_impulse < 0.005 and self.rate_per_min == 0.0:
+            return
+
         bpm = n_10s * 6.0
         self.rate_per_min = bpm
         if bpm > self.peak_rate_per_min:
