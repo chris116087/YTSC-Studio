@@ -537,6 +537,8 @@ class OBSPostcardWindow(QWidget):
         self._resize_start_pos: Optional[QPoint] = None
         self._resize_start_size = None
         self._hover_in = False
+        self._intro_until = time.monotonic() + 8.0
+        self._intro_cleared = False
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
@@ -547,7 +549,12 @@ class OBSPostcardWindow(QWidget):
 
     def _tick(self) -> None:
         self.engine.step_animation()
-        if self.engine.on_air_card is not None or self._hover_in:
+        now = time.monotonic()
+        in_intro = now < self._intro_until
+        if not in_intro and not self._intro_cleared:
+            self._intro_cleared = True
+            self.update()
+        elif self.engine.on_air_card is not None or self._hover_in or in_intro:
             self.update()
 
     def enterEvent(self, event) -> None:
@@ -619,6 +626,7 @@ class OBSPostcardWindow(QWidget):
                 if st > 1.50:
                     exit_a = max(0.0, 1.0 - (st - 1.50) / 0.55)
 
+        show_guide = self._hover_in or (now < self._intro_until)
         render_postcard_scene(
             p,
             QRectF(0, 0, self.width(), self.height()),
@@ -627,9 +635,9 @@ class OBSPostcardWindow(QWidget):
             enter_t=enter_t,
             stamp_t=stamp_t,
             exit_a=exit_a,
-            show_idle_placeholder=self._hover_in,
+            show_idle_placeholder=show_guide,
         )
-        if self._hover_in:
+        if show_guide:
             p.setPen(QPen(QColor(175, 170, 160, 130), 1.0, Qt.DashLine))
             p.setBrush(Qt.NoBrush)
             p.drawRect(QRectF(1.5, 1.5, self.width() - 3.0, self.height() - 3.0))

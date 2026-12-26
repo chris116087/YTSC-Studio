@@ -877,6 +877,7 @@ class OBSLightstickSeaWindow(QWidget):
         self._resize_start_pos: Optional[QPoint] = None
         self._resize_start_size = None
         self._hover_in = False
+        self._intro_until = time.monotonic() + 8.0
         self._beat_energy = 0.0
         self._beat_phase = 0.0
 
@@ -954,6 +955,8 @@ class OBSLightstickSeaWindow(QWidget):
     def paintEvent(self, event) -> None:
         p = QPainter(self)
         cfg = self.engine.cfg()
+        now_t = time.monotonic()
+        show_guide = self._hover_in or (not self.engine.sticks and now_t < self._intro_until)
         render_lightstick_sea_scene(
             p,
             QRectF(0, 0, self.width(), self.height()),
@@ -963,13 +966,26 @@ class OBSLightstickSeaWindow(QWidget):
             self._beat_phase,
             is_preview=False,
         )
-        # 滑鼠移入時顯示淡淡對位虛線與右下縮放角標（滑鼠移開完全透明）
-        if self._hover_in:
-            pen = QPen(QColor(255, 255, 255, 110), 1.0, Qt.DashLine)
+        # 剛開啟 8 秒內（無手燈時）或滑鼠移入時顯示乾淨對位框，方便拖曳與 OBS 擷取
+        if show_guide:
+            r = QRectF(2.0, 2.0, self.width() - 4.0, self.height() - 4.0)
+            if not self.engine.sticks and bool(cfg.get("transparent_stage", True)):
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(20, 22, 27, 165))
+                p.drawRect(r)
+                p.setPen(QColor("#e8e6e0"))
+                p.setFont(QFont(str(cfg.get("font_family") or resolve_bundled_default_font()), 12, QFont.Bold))
+                p.drawText(r.adjusted(16, 0, -16, -24), Qt.AlignCenter, "[OBS 畫面] 歌回應援手燈海（可拖曳移動 · 右下角縮放）")
+                p.setPen(QColor("#a8aeb8"))
+                p.setFont(QFont(str(cfg.get("font_family") or resolve_bundled_default_font()), 9))
+                kws = parse_trigger_keywords(str(cfg.get("trigger_keywords", "")))
+                hint_kw = " / ".join(kws[:4]) if kws else "!應援"
+                p.drawText(r.adjusted(16, 36, -16, 0), Qt.AlignCenter, f"聊天室輸入 {hint_kw} 即可點亮手燈 · 數秒後背景自動隱藏為純透明")
+            pen = QPen(QColor(230, 226, 218, 130), 1.0, Qt.DashLine)
             p.setPen(pen)
             p.setBrush(Qt.NoBrush)
-            p.drawRect(QRectF(1.5, 1.5, self.width() - 3.0, self.height() - 3.0))
-            p.setPen(QPen(QColor(255, 255, 255, 175), 1.6))
+            p.drawRect(r)
+            p.setPen(QPen(QColor(230, 226, 218, 185), 1.6))
             w, h = self.width(), self.height()
             p.drawLine(w - 11, h - 4, w - 4, h - 11)
             p.drawLine(w - 7, h - 4, w - 4, h - 7)

@@ -2301,7 +2301,7 @@ class StreamerMonitorChatWindow(QWidget):
         if self._pinned:
             self.btn_pin.setStyleSheet(
                 f"QPushButton {{ background-color: {acc}; color: {inv_fg}; border: 1px solid {acc}; "
-                "border-radius: 0px; font-size: 12px; font-weight: 500; padding: 2px 10px; }}"
+                "border-radius: 0px; font-size: 12px; font-weight: 500; padding: 2px 10px; }"
             )
         else:
             self.btn_pin.setStyleSheet("")

@@ -360,7 +360,7 @@ class ViewerTagEditorDialog(QDialog):
             if active:
                 btn.setStyleSheet(
                     f"QPushButton {{ background-color: {bg}; color: {fg}; border: 2px solid {fg}; "
-                    "border-radius: 0px; font-weight: bold; font-size: 12px; padding: 2px 10px; }}"
+                    "border-radius: 0px; font-weight: bold; font-size: 12px; padding: 2px 10px; }"
                 )
             else:
                 btn.setStyleSheet(
@@ -399,24 +399,36 @@ class LaunchPresetDialog(QDialog):
         items = [
             ("connect_yt", "自動連線 YouTube 直播串流"),
             ("connect_tw", "自動連線 Twitch 直播串流"),
-            ("open_waterfall", "開啟 SC 瀑布流懸浮視窗 (OBS)"),
-            ("open_obs_chat", "開啟畫面即時聊天室 (OBS)"),
-            ("open_monitor_chat", "開啟實況主監看聊天室（含觀眾資訊與回歸提醒）"),
+            ("open_waterfall", "開啟 SC 瀑布流 (OBS)"),
+            ("open_obs_chat", "開啟即時聊天室 (OBS)"),
+            ("open_monitor_chat", "開啟實況主監看聊天室（含觀眾資訊）"),
             ("open_pb", "開啟目標進度條 (OBS)"),
             ("open_kw", "開啟關鍵字計數器 (OBS)"),
-            ("open_interactive", "開啟聊天室抽獎 / 投票懸浮窗 (OBS)"),
-            ("open_checkin", "開啟直播自動簽到通知浮窗 (OBS)"),
-            ("open_wheel", "開啟幸運轉盤與 SC 扭蛋浮窗 (OBS)"),
-            ("start_bgm", "自動漸入播放開台 BGM（需先於 BGM 管理匯入曲目）"),
+            ("open_interactive", "開啟聊天室抽獎與投票 (OBS)"),
+            ("open_checkin", "開啟直播簽到通知 (OBS)"),
+            ("open_wheel", "開啟幸運轉盤與扭蛋 (OBS)"),
+            ("open_vibe", "開啟直播情緒心電圖 (OBS)"),
+            ("open_terrarium", "開啟觀眾共創生態瓶 (OBS)"),
+            ("open_raid", "開啟共鬥魔王與 SC 競標 (OBS)"),
+            ("open_lightstick", "開啟歌回應援手燈海 (OBS)"),
+            ("open_time_capsule", "開啟觀眾時光膠囊 (OBS)"),
+            ("open_postcard", "開啟觀眾明信片信箱 (OBS)"),
+            ("open_fortune", "開啟今日命運籤詩亭 (OBS)"),
+            ("start_bgm", "自動漸入播放開台 BGM（需先匯入曲目）"),
             ("remember_positions", "記住並自動還原各懸浮視窗上次螢幕位置"),
         ]
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
+        scroll.setWidget(card)
         self.checks = {}
         for key, label in items:
             chk = QCheckBox(label)
             chk.setChecked(bool(self.preset.get(key, False)))
             self.checks[key] = chk
             cv.addWidget(chk)
-        root.addWidget(card, 1)
+        root.addWidget(scroll, 1)
 
         foot = QHBoxLayout()
         foot.addStretch()
@@ -2063,13 +2075,13 @@ class SCApp(QWidget):
                 qss = (
                     f"QPushButton {{ background-color: {BG_ELEVATED}; color: {TEXT_PRIMARY}; "
                     f"border: 1px solid {ACCENT_BLUE}; border-radius: 0px; font-weight: bold; "
-                    "padding: 0px 14px; font-size: 12px; }}"
+                    "padding: 0px 14px; font-size: 12px; }"
                 )
             else:
                 qss = (
                     f"QPushButton {{ background-color: {BG_CRUST}; color: {TEXT_SUB}; "
                     f"border: 1px solid {BORDER_SUBTLE}; border-radius: 0px; "
-                    "padding: 0px 14px; font-size: 12px; }} "
+                    "padding: 0px 14px; font-size: 12px; } "
                     f"QPushButton:hover {{ border-color: {ACCENT_BLUE}; color: {TEXT_PRIMARY}; }}"
                 )
             btn.setProperty("_ytsc_dark_qss", qss)
@@ -3881,6 +3893,27 @@ class SCApp(QWidget):
                 return
         win.move(x, y)
 
+    def _present_obs_overlay(self, key: str, win) -> None:
+        """顯示 OBS 浮窗並確保立即置頂可見（若尚無記憶座標則自動置於主視窗中央）"""
+        if win is None:
+            return
+        coords = self.window_positions.get(key) if self.launch_preset.get("remember_positions", True) else None
+        if isinstance(coords, (list, tuple)) and len(coords) == 2:
+            self._restore_window_pos(key, win)
+        else:
+            scr = QApplication.screenAt(self.frameGeometry().center()) or QApplication.primaryScreen()
+            avail = scr.availableGeometry() if scr else None
+            g = self.frameGeometry()
+            cx = g.center().x() - win.width() // 2
+            cy = g.center().y() - win.height() // 2
+            if avail is not None:
+                cx = max(avail.left() + 16, min(cx, avail.right() - win.width() - 16))
+                cy = max(avail.top() + 16, min(cy, avail.bottom() - win.height() - 16))
+            win.move(int(cx), int(cy))
+        win.show()
+        win.raise_()
+        win.activateWindow()
+
     def open_launch_preset_dialog(self) -> None:
         dlg = LaunchPresetDialog(self.launch_preset, parent=self)
         if dlg.exec_() == QDialog.Accepted:
@@ -3921,6 +3954,27 @@ class SCApp(QWidget):
         if p.get("open_wheel") and not (self.wheel_obs_window and self.wheel_obs_window.isVisible()):
             self.toggle_wheel_obs()
             launched.append("幸運轉盤浮窗")
+        if p.get("open_vibe") and not (self.vibe_obs_window and self.vibe_obs_window.isVisible()):
+            self.toggle_vibe_obs()
+            launched.append("情緒心電圖")
+        if p.get("open_terrarium") and not (self.terrarium_obs_window and self.terrarium_obs_window.isVisible()):
+            self.toggle_terrarium_obs()
+            launched.append("共創生態瓶")
+        if p.get("open_raid") and not (self.raid_obs_window and self.raid_obs_window.isVisible()):
+            self.toggle_raid_obs()
+            launched.append("共鬥魔王/競標")
+        if p.get("open_lightstick") and not (self.lightstick_obs_window and self.lightstick_obs_window.isVisible()):
+            self.toggle_lightstick_obs()
+            launched.append("應援手燈海")
+        if p.get("open_time_capsule") and not (self.time_capsule_obs_window and self.time_capsule_obs_window.isVisible()):
+            self.toggle_time_capsule_obs()
+            launched.append("時光膠囊")
+        if p.get("open_postcard") and not (self.postcard_obs_window and self.postcard_obs_window.isVisible()):
+            self.toggle_postcard_obs()
+            launched.append("明信片信箱")
+        if p.get("open_fortune") and not (self.fortune_obs_window and self.fortune_obs_window.isVisible()):
+            self.toggle_fortune_obs()
+            launched.append("命運籤詩亭")
         if p.get("start_bgm") and self.bgm_engine.tracks and not self.bgm_engine.is_active:
             if self.bgm_engine.play(resume_pos=True):
                 launched.append("開台 BGM")
@@ -4146,8 +4200,7 @@ class SCApp(QWidget):
             self.vibe_obs_window.close()
         else:
             self.vibe_obs_window = OBSVibeSeismographWindow(self, self.vibe_engine)
-            self._restore_window_pos("obs_vibe", self.vibe_obs_window)
-            self.vibe_obs_window.show()
+            self._present_obs_overlay("obs_vibe", self.vibe_obs_window)
             is_zh = self.current_lang == "zh"
             if hasattr(self, "btn_vibe_obs"):
                 self.btn_vibe_obs.setText(" 關閉情緒浮窗" if is_zh else " Close Vibe OBS")
@@ -4185,8 +4238,7 @@ class SCApp(QWidget):
             self.terrarium_obs_window.close()
         else:
             self.terrarium_obs_window = OBSTerrariumWindow(self, self.terrarium_engine)
-            self._restore_window_pos("obs_terrarium", self.terrarium_obs_window)
-            self.terrarium_obs_window.show()
+            self._present_obs_overlay("obs_terrarium", self.terrarium_obs_window)
             is_zh = self.current_lang == "zh"
             if hasattr(self, "btn_terrarium_obs"):
                 self.btn_terrarium_obs.setText(" 關閉生態瓶" if is_zh else " Close Terrarium")
@@ -4222,8 +4274,7 @@ class SCApp(QWidget):
             self.raid_obs_window.close()
         else:
             self.raid_obs_window = OBSRaidAuctionWindow(self, self.raid_engine)
-            self._restore_window_pos("obs_raid", self.raid_obs_window)
-            self.raid_obs_window.show()
+            self._present_obs_overlay("obs_raid", self.raid_obs_window)
             is_zh = self.current_lang == "zh"
             if hasattr(self, "btn_raid_obs"):
                 self.btn_raid_obs.setText(" 關閉對決浮窗" if is_zh else " Close Raid/Auction")
@@ -4264,8 +4315,7 @@ class SCApp(QWidget):
             self.lightstick_obs_window.close()
         else:
             self.lightstick_obs_window = OBSLightstickSeaWindow(self, self.lightstick_engine)
-            self._restore_window_pos("obs_lightstick", self.lightstick_obs_window)
-            self.lightstick_obs_window.show()
+            self._present_obs_overlay("obs_lightstick", self.lightstick_obs_window)
             if hasattr(self, "btn_lightstick_obs"):
                 self.btn_lightstick_obs.setText(" 關閉手燈海")
                 self.btn_lightstick_obs.setIcon(get_duotone_icon("stop", 15, "rose"))
@@ -4302,8 +4352,7 @@ class SCApp(QWidget):
             self.time_capsule_obs_window.close()
         else:
             self.time_capsule_obs_window = OBSTimeCapsuleWindow(self, self.time_capsule_engine)
-            self._restore_window_pos("obs_time_capsule", self.time_capsule_obs_window)
-            self.time_capsule_obs_window.show()
+            self._present_obs_overlay("obs_time_capsule", self.time_capsule_obs_window)
             if hasattr(self, "btn_time_capsule_obs"):
                 self.btn_time_capsule_obs.setText(" 關閉時光膠囊")
                 self.btn_time_capsule_obs.setIcon(get_duotone_icon("stop", 15, "rose"))
@@ -4340,8 +4389,7 @@ class SCApp(QWidget):
             self.postcard_obs_window.close()
         else:
             self.postcard_obs_window = OBSPostcardWindow(self, self.postcard_engine)
-            self._restore_window_pos("obs_postcard", self.postcard_obs_window)
-            self.postcard_obs_window.show()
+            self._present_obs_overlay("obs_postcard", self.postcard_obs_window)
             if hasattr(self, "btn_postcard_obs"):
                 self.btn_postcard_obs.setText(" 關閉明信片")
                 self.btn_postcard_obs.setIcon(get_duotone_icon("stop", 15, "rose"))
@@ -4377,8 +4425,7 @@ class SCApp(QWidget):
             self.fortune_obs_window.close()
         else:
             self.fortune_obs_window = OBSFortuneWindow(self, self.fortune_engine)
-            self._restore_window_pos("obs_fortune", self.fortune_obs_window)
-            self.fortune_obs_window.show()
+            self._present_obs_overlay("obs_fortune", self.fortune_obs_window)
             if hasattr(self, "btn_fortune_obs"):
                 self.btn_fortune_obs.setText(" 關閉籤詩亭")
                 self.btn_fortune_obs.setIcon(get_duotone_icon("stop", 15, "rose"))

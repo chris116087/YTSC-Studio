@@ -483,13 +483,13 @@ class QuickStartWizardDialog(QDialog):
                 btn.setStyleSheet(
                     f"QPushButton {{ background-color: {BG_ELEVATED}; color: {TEXT_PRIMARY}; "
                     f"border: 2px solid {ACCENT_BLUE}; border-radius: 0px; font-weight: bold; "
-                    "text-align: left; padding: 4px 10px; font-size: 12px; }}"
+                    "text-align: left; padding: 4px 10px; font-size: 12px; }"
                 )
             else:
                 btn.setStyleSheet(
                     f"QPushButton {{ background-color: {BG_CRUST}; color: {TEXT_SUB}; "
                     f"border: 1px solid {BORDER_SUBTLE}; border-radius: 0px; "
-                    "text-align: left; padding: 4px 10px; font-size: 12px; }} "
+                    "text-align: left; padding: 4px 10px; font-size: 12px; } "
                     f"QPushButton:hover {{ border-color: {ACCENT_BLUE}; color: {TEXT_PRIMARY}; }}"
                 )
 
