@@ -12,9 +12,10 @@ import time
 import weakref
 from typing import Dict, List, Optional
 
-from PyQt5.QtCore import QEvent, QObject, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal
+from PyQt5.QtCore import QEvent, QObject, QPoint, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal
 from PyQt5.QtGui import (
     QColor,
+    QCursor,
     QDesktopServices,
     QFont,
     QFontDatabase,
@@ -38,6 +39,7 @@ from PyQt5.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QMessageBox,
     QProgressBar,
     QPushButton,
@@ -2038,6 +2040,58 @@ class KaraokeStudioPage(QWidget):
             self.btn_bgm_quick.setIcon(get_duotone_icon("volume", 14, "cyan"))
             self.btn_bgm_quick.setStyleSheet("padding: 0 10px; font-size: 12px;")
 
+    def _open_karaoke_header_menu(self) -> None:
+        menu = QMenu(self)
+        eng = getattr(self.main_app, "bgm_engine", None) if self.main_app else None
+        bgm_label = "開台 BGM 播放器與伴奏自動避讓"
+        if eng is not None:
+            if eng.is_ducked_by_karaoke:
+                bgm_label = "開台 BGM（目前因伴奏暫避中）"
+            elif eng.is_active:
+                bgm_label = "開台 BGM（播放中 · 點擊管理）"
+        act_bgm = menu.addAction(get_duotone_icon("volume", 14, "cyan"), bgm_label)
+        act_export = menu.addAction(get_duotone_icon("globe", 14, "blue"), "匯出可點歌單（文字 / 網頁）")
+        btn = getattr(self, "btn_karaoke_more", None)
+        pos = btn.mapToGlobal(QPoint(0, btn.height() + 4)) if btn is not None else QCursor.pos()
+        chosen = menu.exec_(pos)
+        if chosen == act_bgm:
+            self._open_bgm_manager()
+        elif chosen == act_export:
+            self.open_songbook_export_dialog()
+
+    def _open_lyrics_more_menu(self) -> None:
+        menu = QMenu(self)
+        act_fetch = menu.addAction(get_duotone_icon("globe", 14, "cyan"), "爬網頁純文字歌詞")
+        act_edit = menu.addAction(get_duotone_icon("edit", 14, "amber"), "手動編輯歌詞")
+        menu.addSeparator()
+        tap_lbl = "停止並儲存打拍 LRC" if getattr(self, "_recording_tap_mode", False) else "手動打拍錄製時間軸 (LRC)"
+        act_tap = menu.addAction(get_duotone_icon("sparkle", 14, "purple"), tap_lbl)
+        btn = getattr(self, "btn_lrc_more", None)
+        pos = btn.mapToGlobal(QPoint(0, btn.height() + 4)) if btn is not None else QCursor.pos()
+        chosen = menu.exec_(pos)
+        if chosen == act_fetch:
+            self._fetch_lyrics_for_current()
+        elif chosen == act_edit:
+            self._edit_current_song()
+        elif chosen == act_tap:
+            self.toggle_tap_record_mode()
+
+    def _open_setlist_more_menu(self) -> None:
+        menu = QMenu(self)
+        act_log = menu.addAction(get_duotone_icon("plus", 14, "green"), "立即將目前歌曲記一筆")
+        act_del = menu.addAction(get_duotone_icon("trash", 14, "rose"), "刪除選取的已唱紀錄")
+        menu.addSeparator()
+        act_clr = menu.addAction(get_duotone_icon("refresh", 14, "amber"), "清空本場歌單（重開新場）")
+        btn = getattr(self, "btn_setlist_more", None)
+        pos = btn.mapToGlobal(QPoint(0, btn.height() + 4)) if btn is not None else QCursor.pos()
+        chosen = menu.exec_(pos)
+        if chosen == act_log:
+            self.manual_log_current_song()
+        elif chosen == act_del:
+            self._delete_selected_setlist_entry()
+        elif chosen == act_clr:
+            self.reset_session_setlist()
+
     def _toast(self, msg: str) -> None:
         if self.main_app and hasattr(self.main_app, "show_toast"):
             self.main_app.show_toast(msg)
@@ -2078,13 +2132,6 @@ class KaraokeStudioPage(QWidget):
         hdr.addLayout(t_col)
         hdr.addStretch()
 
-        self.btn_bgm_quick = QPushButton(" 開台 BGM")
-        self.btn_bgm_quick.setIcon(get_duotone_icon("volume", 14, "cyan"))
-        self.btn_bgm_quick.setFixedHeight(36)
-        self.btn_bgm_quick.setCursor(Qt.PointingHandCursor)
-        self.btn_bgm_quick.setToolTip("開啟開台 BGM 播放器與伴奏自動關閉／漸入漸出設定")
-        self.btn_bgm_quick.clicked.connect(self._open_bgm_manager)
-
         self.btn_import_song = QPushButton(" 匯入歌曲")
         self.btn_import_song.setIcon(get_duotone_icon("plus", 15, "blue"))
         self.btn_import_song.setFixedHeight(36)
@@ -2099,17 +2146,24 @@ class KaraokeStudioPage(QWidget):
         self.btn_obs_lyrics.setStyleSheet(SUCCESS_BTN_STYLE)
         self.btn_obs_lyrics.clicked.connect(self.toggle_obs_lyrics_window)
 
-        self.btn_obs_setlist = QPushButton(" 開啟 OBS 歌名歌單")
+        self.btn_obs_setlist = QPushButton(" 開啟 OBS 歌單")
         self.btn_obs_setlist.setIcon(get_duotone_icon("music", 14, "purple"))
         self.btn_obs_setlist.setFixedHeight(36)
         self.btn_obs_setlist.setCursor(Qt.PointingHandCursor)
         self.btn_obs_setlist.setStyleSheet(PURPLE_BTN_STYLE)
         self.btn_obs_setlist.clicked.connect(self.toggle_obs_setlist_window)
 
-        hdr.addWidget(self.btn_bgm_quick)
+        self.btn_karaoke_more = QPushButton(" 工具")
+        self.btn_karaoke_more.setIcon(get_duotone_icon("settings", 14, "slate"))
+        self.btn_karaoke_more.setFixedHeight(36)
+        self.btn_karaoke_more.setCursor(Qt.PointingHandCursor)
+        self.btn_karaoke_more.setToolTip("開台 BGM 連動管理與匯出可點歌單")
+        self.btn_karaoke_more.clicked.connect(self._open_karaoke_header_menu)
+
         hdr.addWidget(self.btn_import_song)
         hdr.addWidget(self.btn_obs_lyrics)
         hdr.addWidget(self.btn_obs_setlist)
+        hdr.addWidget(self.btn_karaoke_more)
         root.addLayout(hdr)
         self._connect_bgm_quick_badge()
 
@@ -2121,14 +2175,6 @@ class KaraokeStudioPage(QWidget):
         # 左欄：內建歌曲庫
         # ------------------------------------------
         lib_card, lib_v, lib_hdr = _make_card_box("music", "rose", "內建歌曲庫", TEXT_PRIMARY)
-        self.btn_export_songbook = QPushButton(" 匯出歌單")
-        self.btn_export_songbook.setIcon(get_duotone_icon("globe", 12, "cyan"))
-        self.btn_export_songbook.setFixedHeight(24)
-        self.btn_export_songbook.setCursor(Qt.PointingHandCursor)
-        self.btn_export_songbook.setStyleSheet("font-size: 11px; padding: 0 7px;")
-        self.btn_export_songbook.setToolTip("一鍵匯出可點歌單（純文字貼資訊欄／Discord，或單檔搜尋網頁 .html）")
-        self.btn_export_songbook.clicked.connect(self.open_songbook_export_dialog)
-        lib_hdr.addWidget(self.btn_export_songbook)
 
         self.lbl_lib_count = QLabel("0 首")
         self.lbl_lib_count.setStyleSheet(
@@ -2358,35 +2404,40 @@ class KaraokeStudioPage(QWidget):
         dsp_right.setSpacing(8)
 
         off_row = QHBoxLayout()
-        off_row.setSpacing(4)
+        off_row.setSpacing(5)
         lbl_off = QLabel("對拍")
         lbl_off.setFixedWidth(32)
         lbl_off.setStyleSheet(f"font-size: 11px; font-weight: bold; color: {TEXT_MUTED};")
         off_row.addWidget(lbl_off)
 
-        for delta_ms, label in ((-500, "-0.5"), (-100, "-0.1")):
-            b = QPushButton(label)
-            b.setFixedSize(38, 28)
-            b.setStyleSheet("padding: 0; font-size: 11px;")
-            b.setCursor(Qt.PointingHandCursor)
-            b.clicked.connect(lambda _c=False, d=delta_ms: self.adjust_offset(d))
-            off_row.addWidget(b)
+        def _adj_off(sign: int) -> None:
+            mods = QApplication.keyboardModifiers()
+            step = 500 if (mods & Qt.ShiftModifier) else 100
+            self.adjust_offset(sign * step)
+
+        btn_off_dn = QPushButton("−0.1")
+        btn_off_dn.setFixedSize(42, 28)
+        btn_off_dn.setStyleSheet("padding: 0; font-size: 11px; font-weight: bold;")
+        btn_off_dn.setCursor(Qt.PointingHandCursor)
+        btn_off_dn.setToolTip("提前 0.1 秒（按住 Shift 點擊調整 0.5 秒）")
+        btn_off_dn.clicked.connect(lambda: _adj_off(-1))
+        off_row.addWidget(btn_off_dn)
 
         self.btn_offset_value = QPushButton("0.0s")
         self.btn_offset_value.setFixedHeight(28)
-        self.btn_offset_value.setStyleSheet("padding: 0 4px; font-size: 11px; font-weight: bold;")
+        self.btn_offset_value.setStyleSheet("padding: 0 6px; font-size: 11px; font-weight: bold;")
         self.btn_offset_value.setCursor(Qt.PointingHandCursor)
         self.btn_offset_value.setToolTip("點擊重設同步偏移為 0.0s")
         self.btn_offset_value.clicked.connect(lambda: self.set_offset(0))
         off_row.addWidget(self.btn_offset_value, 1)
 
-        for delta_ms, label in ((100, "+0.1"), (500, "+0.5")):
-            b = QPushButton(label)
-            b.setFixedSize(38, 28)
-            b.setStyleSheet("padding: 0; font-size: 11px;")
-            b.setCursor(Qt.PointingHandCursor)
-            b.clicked.connect(lambda _c=False, d=delta_ms: self.adjust_offset(d))
-            off_row.addWidget(b)
+        btn_off_up = QPushButton("+0.1")
+        btn_off_up.setFixedSize(42, 28)
+        btn_off_up.setStyleSheet("padding: 0; font-size: 11px; font-weight: bold;")
+        btn_off_up.setCursor(Qt.PointingHandCursor)
+        btn_off_up.setToolTip("延後 0.1 秒（按住 Shift 點擊調整 0.5 秒）")
+        btn_off_up.clicked.connect(lambda: _adj_off(1))
+        off_row.addWidget(btn_off_up)
         dsp_right.addLayout(off_row)
 
         dev_row = QHBoxLayout()
@@ -2461,34 +2512,34 @@ class KaraokeStudioPage(QWidget):
         deck_v.addWidget(dsp_frame)
         center_col.addWidget(deck_card)
 
-        # 中下：即時歌詞捲動預覽與點跳／單列打拍工具
+        # 中下：即時歌詞捲動預覽與點跳／極簡工具列
         lrc_card, lrc_v, lrc_hdr = _make_card_box("layers", "blue", "歌詞與時間軸（點任一句可跳轉）", ACCENT_BLUE)
 
         self.btn_ai_lrc = QPushButton(" 抓歌詞 ＋ AI 對拍")
         self.btn_ai_lrc.setIcon(get_duotone_icon("sparkle", 13, "cyan"))
         self.btn_ai_lrc.setFixedHeight(26)
         self.btn_ai_lrc.setCursor(Qt.PointingHandCursor)
-        self.btn_ai_lrc.setStyleSheet(PRIMARY_BTN_STYLE + " QPushButton { font-size: 11px; padding: 2px 9px; }")
+        self.btn_ai_lrc.setStyleSheet(PRIMARY_BTN_STYLE + " QPushButton { font-size: 11px; padding: 2px 10px; }")
         self.btn_ai_lrc.setToolTip("一鍵從網頁爬取乾淨歌詞並以高準度 AI (small) 對齊至伴奏時間軸")
         self.btn_ai_lrc.clicked.connect(self._open_ai_lrc_dialog)
         lrc_hdr.addWidget(self.btn_ai_lrc)
 
-        self.btn_fetch_cur_lrc = QPushButton(" 爬網頁歌詞")
-        self.btn_fetch_cur_lrc.setIcon(get_duotone_icon("globe", 13, "cyan"))
-        self.btn_fetch_cur_lrc.setFixedHeight(26)
-        self.btn_fetch_cur_lrc.setCursor(Qt.PointingHandCursor)
-        self.btn_fetch_cur_lrc.setStyleSheet("font-size: 11px; padding: 2px 8px;")
-        self.btn_fetch_cur_lrc.setToolTip("直接從網頁爬取乾淨純文字歌詞（不含誤差時間軸），方便手動打拍或交由 AI 對齊")
-        self.btn_fetch_cur_lrc.clicked.connect(self._fetch_lyrics_for_current)
-        lrc_hdr.addWidget(self.btn_fetch_cur_lrc)
+        self.btn_tap_record = QPushButton("儲存 LRC")
+        self.btn_tap_record.setFixedHeight(26)
+        self.btn_tap_record.setCursor(Qt.PointingHandCursor)
+        self.btn_tap_record.setFocusPolicy(Qt.NoFocus)
+        self.btn_tap_record.setVisible(False)
+        self.btn_tap_record.clicked.connect(self.toggle_tap_record_mode)
+        lrc_hdr.addWidget(self.btn_tap_record)
 
-        self.btn_edit_cur_lrc = QPushButton(" 編輯歌詞")
-        self.btn_edit_cur_lrc.setIcon(get_duotone_icon("edit", 13, "amber"))
-        self.btn_edit_cur_lrc.setFixedHeight(26)
-        self.btn_edit_cur_lrc.setCursor(Qt.PointingHandCursor)
-        self.btn_edit_cur_lrc.setStyleSheet("font-size: 11px; padding: 2px 8px;")
-        self.btn_edit_cur_lrc.clicked.connect(self._edit_current_song)
-        lrc_hdr.addWidget(self.btn_edit_cur_lrc)
+        self.btn_lrc_more = QPushButton(" 更多")
+        self.btn_lrc_more.setIcon(get_duotone_icon("chevron_down", 12, "slate"))
+        self.btn_lrc_more.setFixedHeight(26)
+        self.btn_lrc_more.setCursor(Qt.PointingHandCursor)
+        self.btn_lrc_more.setStyleSheet("font-size: 11px; padding: 2px 9px;")
+        self.btn_lrc_more.setToolTip("爬網頁純文字歌詞、手動編輯歌詞、或手動打拍錄製 LRC")
+        self.btn_lrc_more.clicked.connect(self._open_lyrics_more_menu)
+        lrc_hdr.addWidget(self.btn_lrc_more)
 
         self.lyrics_preview_list = QListWidget()
         self.lyrics_preview_list.setItemDelegate(NoFocusItemDelegate(self.lyrics_preview_list))
@@ -2531,19 +2582,11 @@ class KaraokeStudioPage(QWidget):
         self.btn_manual_exit.setFocusPolicy(Qt.NoFocus)
         self.btn_manual_exit.clicked.connect(self.trigger_manual_exit_line)
 
-        self.btn_tap_record = QPushButton("打拍 LRC")
-        self.btn_tap_record.setFixedHeight(30)
-        self.btn_tap_record.setStyleSheet("font-size: 11px; padding: 0 10px;")
-        self.btn_tap_record.setToolTip("開始／儲存打拍錄製時間軸 LRC（可按一下 Space 進、再按一下 Space 出）")
-        self.btn_tap_record.setCursor(Qt.PointingHandCursor)
-        self.btn_tap_record.setFocusPolicy(Qt.NoFocus)
-        self.btn_tap_record.clicked.connect(self.toggle_tap_record_mode)
-
         self.cmb_space_mode = QComboBox()
         self.cmb_space_mode.addItem("Space 進/出", "in_out")
         self.cmb_space_mode.addItem("Space 換句", "next")
         self.cmb_space_mode.addItem("關閉 Space", "off")
-        self.cmb_space_mode.setFixedSize(102, 30)
+        self.cmb_space_mode.setFixedSize(118, 30)
         self.cmb_space_mode.setFocusPolicy(Qt.NoFocus)
         self.cmb_space_mode.setStyleSheet("font-size: 11px;")
         self.cmb_space_mode.setToolTip("切換空白鍵模式：\n• Space 進/出：按一下進場、再按一下退場\n• Space 換句：每按一下直接跳下一句\n• 關閉 Space：停用空白鍵快捷")
@@ -2552,7 +2595,6 @@ class KaraokeStudioPage(QWidget):
         tap_row.addWidget(self.btn_manual_prev)
         tap_row.addWidget(self.btn_manual_next, 1)
         tap_row.addWidget(self.btn_manual_exit)
-        tap_row.addWidget(self.btn_tap_record)
         tap_row.addWidget(self.cmb_space_mode)
         lrc_v.addLayout(tap_row)
 
@@ -2631,9 +2673,16 @@ class KaraokeStudioPage(QWidget):
         lbl_s.setStyleSheet(f"font-size: 12px; font-weight: bold; color: {ACCENT_PURPLE};")
         self.lbl_sung_count = QLabel("0 首")
         self.lbl_sung_count.setStyleSheet(f"font-size: 11px; color: {TEXT_MUTED};")
+        self.btn_setlist_more = QPushButton("⋯")
+        self.btn_setlist_more.setFixedSize(26, 22)
+        self.btn_setlist_more.setCursor(Qt.PointingHandCursor)
+        self.btn_setlist_more.setStyleSheet("padding: 0; font-size: 12px;")
+        self.btn_setlist_more.setToolTip("記一筆、刪除選取或重開新場")
+        self.btn_setlist_more.clicked.connect(self._open_setlist_more_menu)
         s_hdr.addWidget(lbl_s)
         s_hdr.addStretch()
         s_hdr.addWidget(self.lbl_sung_count)
+        s_hdr.addWidget(self.btn_setlist_more)
         st_v.addLayout(s_hdr)
 
         self.setlist_widget = QListWidget()
@@ -2667,23 +2716,6 @@ class KaraokeStudioPage(QWidget):
         export_row.addWidget(self.btn_copy_yt_ts, 1)
         export_row.addWidget(self.btn_setlist_poster, 1)
         st_v.addLayout(export_row)
-
-        s_btns = QHBoxLayout()
-        s_btns.setSpacing(5)
-        btn_log_now = QPushButton("記一筆")
-        btn_log_now.setFixedHeight(26)
-        btn_log_now.setToolTip("立即將目前歌曲記進本場已唱歌單")
-        btn_log_now.clicked.connect(self.manual_log_current_song)
-        btn_del_s = QPushButton("刪除選取")
-        btn_del_s.setFixedHeight(26)
-        btn_del_s.clicked.connect(self._delete_selected_setlist_entry)
-        btn_clr_s = QPushButton("重開新場")
-        btn_clr_s.setFixedHeight(26)
-        btn_clr_s.clicked.connect(self.reset_session_setlist)
-        for b in (btn_log_now, btn_del_s, btn_clr_s):
-            b.setCursor(Qt.PointingHandCursor)
-            s_btns.addWidget(b, 1)
-        st_v.addLayout(s_btns)
 
         # Right Tab 1.5: 聊天室點歌審核池 (!點歌 歌名)
         req_tab = QWidget()
@@ -3361,8 +3393,8 @@ class KaraokeStudioPage(QWidget):
         if not song:
             return
         self._recording_tap_mode = False
-        self.btn_tap_record.setText("打拍 LRC")
-        self.btn_tap_record.setStyleSheet("font-size: 11px; padding: 0 10px;")
+        self.btn_tap_record.setText("儲存 LRC")
+        self.btn_tap_record.setVisible(False)
         self._current_song = song
         self._current_song_logged = False
         self._current_song_play_sec = 0.0
@@ -3960,7 +3992,8 @@ class KaraokeStudioPage(QWidget):
                 self.lyrics_preview_list.addItem(self._format_record_preview_line(it))
             if hasattr(self, "cmb_space_mode") and self.cmb_space_mode.currentData() == "off":
                 self.cmb_space_mode.setCurrentIndex(0)
-            self.btn_tap_record.setText("儲存 LRC")
+            self.btn_tap_record.setText(" 儲存打拍 LRC")
+            self.btn_tap_record.setVisible(True)
             self.btn_tap_record.setStyleSheet(
                 SUCCESS_BTN_STYLE + " QPushButton { padding: 0 10px; font-size: 11px; }"
             )
@@ -3976,8 +4009,8 @@ class KaraokeStudioPage(QWidget):
             self._line_hidden = False
             self._in_time_gap = False
             self._awaiting_exit = False
-            self.btn_tap_record.setText("打拍 LRC")
-            self.btn_tap_record.setStyleSheet("font-size: 11px; padding: 0 10px;")
+            self.btn_tap_record.setText("儲存 LRC")
+            self.btn_tap_record.setVisible(False)
             stamped = [x for x in self._recorded_lines if int(x.get("time_ms", -1)) >= 0]
             if stamped:
                 ab_cnt = sum(1 for x in stamped if int(x.get("end_ms", -1)) > int(x.get("time_ms", -1)))
@@ -4002,8 +4035,12 @@ class KaraokeStudioPage(QWidget):
             self._toast("請先選擇一首歌曲")
             return
         target_song_id = int(self._current_song["id"])
-        self.btn_fetch_cur_lrc.setEnabled(False)
-        self.btn_fetch_cur_lrc.setText(" 搜尋中...")
+        if hasattr(self, "btn_fetch_cur_lrc"):
+            self.btn_fetch_cur_lrc.setEnabled(False)
+            self.btn_fetch_cur_lrc.setText(" 搜尋中...")
+        elif hasattr(self, "btn_lrc_more"):
+            self.btn_lrc_more.setEnabled(False)
+            self.btn_lrc_more.setText(" 爬詞中...")
         self._auto_lrc_worker = AutoLyricsFetchWorker(
             self._current_song.get("title", ""),
             self._current_song.get("artist", ""),
@@ -4014,8 +4051,12 @@ class KaraokeStudioPage(QWidget):
         threading.Thread(target=self._auto_lrc_worker.run, daemon=True).start()
 
     def _on_current_lrc_fetched(self, ok: bool, lrc_text: str, msg: str, target_song_id: Optional[int] = None) -> None:
-        self.btn_fetch_cur_lrc.setEnabled(True)
-        self.btn_fetch_cur_lrc.setText(" 爬網頁歌詞")
+        if hasattr(self, "btn_fetch_cur_lrc"):
+            self.btn_fetch_cur_lrc.setEnabled(True)
+            self.btn_fetch_cur_lrc.setText(" 爬網頁歌詞")
+        if hasattr(self, "btn_lrc_more"):
+            self.btn_lrc_more.setEnabled(True)
+            self.btn_lrc_more.setText(" 更多")
         if ok and lrc_text:
             sid = target_song_id if target_song_id is not None else (self._current_song["id"] if self._current_song else None)
             if sid is not None:

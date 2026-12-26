@@ -36,8 +36,8 @@ if os.name == "nt":
     except Exception:
         pass
 
-from PyQt5.QtCore import QMimeData, QSize, Qt, QTimer, pyqtSignal
-from PyQt5.QtGui import QColor, QDrag, QIcon, QPainter, QPen, QPixmap
+from PyQt5.QtCore import QMimeData, QPoint, QSize, Qt, QTimer, pyqtSignal
+from PyQt5.QtGui import QColor, QCursor, QDrag, QIcon, QPainter, QPen, QPixmap
 from PyQt5.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -980,11 +980,77 @@ class SCApp(QWidget):
         is_light = self.ui_theme == "light"
         is_zh = self.current_lang == "zh"
         if is_light:
-            self.btn_theme_toggle.setText(" 介面：淺色畫冊" if is_zh else " Theme: Light")
-            self.btn_theme_toggle.setIcon(get_duotone_icon("sun", 15, "amber"))
+            self.btn_theme_toggle.setText(" 淺色" if is_zh else " Light")
+            self.btn_theme_toggle.setIcon(get_duotone_icon("sun", 14, "amber"))
+            self.btn_theme_toggle.setToolTip("點擊切換為深色炭墨介面" if is_zh else "Switch to Dark theme")
         else:
-            self.btn_theme_toggle.setText(" 介面：深色炭墨" if is_zh else " Theme: Dark")
-            self.btn_theme_toggle.setIcon(get_duotone_icon("moon", 15, "blue"))
+            self.btn_theme_toggle.setText(" 深色" if is_zh else " Dark")
+            self.btn_theme_toggle.setIcon(get_duotone_icon("moon", 14, "blue"))
+            self.btn_theme_toggle.setToolTip("點擊切換為淺色畫冊介面" if is_zh else "Switch to Light theme")
+
+    def _refresh_system_menu_btn(self) -> None:
+        if not hasattr(self, "btn_system_menu"):
+            return
+        is_zh = self.current_lang == "zh"
+        res = getattr(self, "_latest_update_info", None)
+        has_upd = isinstance(res, dict) and bool(res.get("ok") and res.get("has_update") and res.get("download_url"))
+        if has_upd:
+            latest = str(res.get("latest_version") or "")
+            self.btn_system_menu.setText(f" 新版 v{latest}" if is_zh else f" v{latest}")
+            self.btn_system_menu.setIcon(get_duotone_icon("sparkle", 14, "amber"))
+            self.btn_system_menu.setProperty("_ytsc_dark_qss", AMBER_BTN_STYLE)
+            self.btn_system_menu.setStyleSheet(remap_stylesheet_for_theme(AMBER_BTN_STYLE))
+        else:
+            self.btn_system_menu.setText(" 系統" if is_zh else " Menu")
+            self.btn_system_menu.setIcon(get_duotone_icon("settings", 14, "slate"))
+            qss = "font-size: 12px; padding: 0 8px;"
+            self.btn_system_menu.setProperty("_ytsc_dark_qss", qss)
+            self.btn_system_menu.setStyleSheet(remap_stylesheet_for_theme(qss))
+
+    def _open_sidebar_system_menu(self) -> None:
+        is_zh = self.current_lang == "zh"
+        menu = QMenu(self)
+        res = getattr(self, "_latest_update_info", None)
+        has_upd = isinstance(res, dict) and bool(res.get("ok") and res.get("has_update") and res.get("download_url"))
+        if has_upd:
+            latest = str(res.get("latest_version") or "")
+            act_upd = menu.addAction(
+                get_duotone_icon("sparkle", 14, "amber"),
+                f"發現新版 v{latest}！立即更新" if is_zh else f"Update Available (v{latest})",
+            )
+        else:
+            act_upd = menu.addAction(
+                get_duotone_icon("download", 14, "blue"),
+                f"檢查更新（目前 v{APP_VERSION}）" if is_zh else f"Check Updates (v{APP_VERSION})",
+            )
+        act_guide = menu.addAction(
+            get_duotone_icon("sparkle", 14, "amber"),
+            "新手導覽 · OBS 小抄" if is_zh else "Setup Guide · OBS Tips",
+        )
+        menu.addSeparator()
+        act_lang = menu.addAction(
+            get_duotone_icon("globe", 14, "slate"),
+            "語言：繁體中文（切換英文）" if is_zh else "Language: English (Switch to ZH)",
+        )
+        anim_on = is_animations_enabled()
+        act_anim = menu.addAction(
+            get_duotone_icon("sparkle", 14, "cyan" if anim_on else "slate"),
+            ("介面微動畫：開啟" if anim_on else "介面微動畫：關閉")
+            if is_zh
+            else ("UI Motion: On" if anim_on else "UI Motion: Off"),
+        )
+
+        btn = getattr(self, "btn_system_menu", None)
+        pos = btn.mapToGlobal(QPoint(0, -menu.sizeHint().height() - 4)) if btn is not None else QCursor.pos()
+        chosen = menu.exec_(pos)
+        if chosen == act_upd:
+            self.open_update_manager()
+        elif chosen == act_guide:
+            self.open_quick_start_wizard(first_run=False)
+        elif chosen == act_lang:
+            self.toggle_language()
+        elif chosen == act_anim:
+            self.toggle_ui_animations()
 
     def _get_nav_indicator_color(self, idx: int) -> str:
         if self.ui_theme == "light":
@@ -1009,8 +1075,10 @@ class SCApp(QWidget):
         apply_ui_theme(self.ui_theme, QApplication.instance())
         self._refresh_theme_toggle_btn()
         self._refresh_anim_toggle_btn()
+        self._refresh_system_menu_btn()
         self._refresh_nav_indicator_color()
         self._refresh_tools_category_pills()
+        self._refresh_global_theme_buttons()
         self.save_config()
         is_zh = self.current_lang == "zh"
         if self.ui_theme == "light":
@@ -1152,61 +1220,38 @@ class SCApp(QWidget):
         sb_v.addWidget(status_box)
         sb_v.addSpacing(8)
 
-        # 全域快捷按鈕（一鍵測試 / 切換語言）
+        # 全域快捷區：一鍵測試 ＋ 極簡雙膠囊工具列（深淺主題 / 系統與更新選單）
         self.btn_test = QPushButton(" 一鍵測試")
-        self.btn_test.setIcon(get_duotone_icon("sparkle", 16, "blue"))
-        self.btn_test.setIconSize(QSize(16, 16))
+        self.btn_test.setIcon(get_duotone_icon("sparkle", 15, "blue"))
+        self.btn_test.setIconSize(QSize(15, 15))
         self.btn_test.setFixedHeight(36)
         self.btn_test.setStyleSheet(PRIMARY_BTN_STYLE)
         self.btn_test.setCursor(Qt.PointingHandCursor)
         self.btn_test.clicked.connect(self.run_one_click_test)
         sb_v.addWidget(self.btn_test)
 
-        self.btn_lang = QPushButton(" 語言: 繁體中文")
-        self.btn_lang.setIcon(get_duotone_icon("globe", 16, "slate"))
-        self.btn_lang.setIconSize(QSize(16, 16))
-        self.btn_lang.setFixedHeight(34)
-        self.btn_lang.setCursor(Qt.PointingHandCursor)
-        self.btn_lang.clicked.connect(self.toggle_language)
-        sb_v.addWidget(self.btn_lang)
+        util_row = QHBoxLayout()
+        util_row.setSpacing(6)
 
         self.btn_theme_toggle = QPushButton()
-        self.btn_theme_toggle.setIconSize(QSize(15, 15))
+        self.btn_theme_toggle.setIconSize(QSize(14, 14))
         self.btn_theme_toggle.setFixedHeight(32)
         self.btn_theme_toggle.setCursor(Qt.PointingHandCursor)
-        self.btn_theme_toggle.setStyleSheet("font-size: 12px;")
+        self.btn_theme_toggle.setStyleSheet("font-size: 12px; padding: 0 8px;")
         self.btn_theme_toggle.clicked.connect(self.toggle_ui_theme)
         self._refresh_theme_toggle_btn()
-        sb_v.addWidget(self.btn_theme_toggle)
 
-        self.btn_anim_toggle = QPushButton()
-        self.btn_anim_toggle.setIconSize(QSize(15, 15))
-        self.btn_anim_toggle.setFixedHeight(32)
-        self.btn_anim_toggle.setCursor(Qt.PointingHandCursor)
-        self.btn_anim_toggle.setStyleSheet("font-size: 12px;")
-        self.btn_anim_toggle.clicked.connect(self.toggle_ui_animations)
-        self._refresh_anim_toggle_btn()
-        self._refresh_theme_toggle_btn()
-        sb_v.addWidget(self.btn_anim_toggle)
+        self.btn_system_menu = QPushButton()
+        self.btn_system_menu.setIconSize(QSize(14, 14))
+        self.btn_system_menu.setFixedHeight(32)
+        self.btn_system_menu.setCursor(Qt.PointingHandCursor)
+        self.btn_system_menu.setToolTip("檢查更新、OBS 新手小抄、切換語言與介面微動畫")
+        self.btn_system_menu.clicked.connect(self._open_sidebar_system_menu)
+        self._refresh_system_menu_btn()
 
-        self.btn_check_update = QPushButton(f" 檢查更新 · v{APP_VERSION}")
-        self.btn_check_update.setIcon(get_duotone_icon("download", 15, "blue"))
-        self.btn_check_update.setIconSize(QSize(15, 15))
-        self.btn_check_update.setFixedHeight(32)
-        self.btn_check_update.setCursor(Qt.PointingHandCursor)
-        self.btn_check_update.setStyleSheet("font-size: 12px;")
-        self.btn_check_update.setToolTip("檢查新版並一鍵無痛更新（保留全部設定、觀眾資料與歌庫）")
-        self.btn_check_update.clicked.connect(self.open_update_manager)
-        sb_v.addWidget(self.btn_check_update)
-
-        self.btn_onboarding = QPushButton(" 新手導覽 · OBS 小抄")
-        self.btn_onboarding.setIcon(get_duotone_icon("sparkle", 15, "amber"))
-        self.btn_onboarding.setIconSize(QSize(15, 15))
-        self.btn_onboarding.setFixedHeight(32)
-        self.btn_onboarding.setCursor(Qt.PointingHandCursor)
-        self.btn_onboarding.setStyleSheet("font-size: 12px;")
-        self.btn_onboarding.clicked.connect(lambda: self.open_quick_start_wizard(first_run=False))
-        sb_v.addWidget(self.btn_onboarding)
+        util_row.addWidget(self.btn_theme_toggle, 1)
+        util_row.addWidget(self.btn_system_menu, 1)
+        sb_v.addLayout(util_row)
 
         # === 右側主分頁內容堆疊 ===
         self.content_stack = QStackedWidget()
@@ -1334,17 +1379,8 @@ class SCApp(QWidget):
         self.btn_launch_preset.setCursor(Qt.PointingHandCursor)
         self.btn_launch_preset.clicked.connect(self.open_launch_preset_dialog)
 
-        self.btn_home_wizard = QPushButton(" OBS 小抄")
-        self.btn_home_wizard.setIcon(get_duotone_icon("sparkle", 15, "amber"))
-        self.btn_home_wizard.setIconSize(QSize(15, 15))
-        self.btn_home_wizard.setFixedHeight(36)
-        self.btn_home_wizard.setCursor(Qt.PointingHandCursor)
-        self.btn_home_wizard.setToolTip("開啟快速設定精靈與 OBS 透明視窗擷取教學")
-        self.btn_home_wizard.clicked.connect(lambda: self.open_quick_start_wizard(first_run=False))
-
         home_hdr.addWidget(self.btn_one_click_launch)
         home_hdr.addWidget(self.btn_launch_preset)
-        home_hdr.addWidget(self.btn_home_wizard)
         outer_v.addLayout(home_hdr)
 
         main_h = QHBoxLayout()
@@ -1536,9 +1572,6 @@ class SCApp(QWidget):
         self.btn_toggle_third.clicked.connect(_toggle_tp)
         third_v.addWidget(self.third_party_box)
         left_layout.addWidget(third_card)
-
-        # 4. 全工具一鍵切換主題（同步套用至全部 7 個 OBS 工具）
-        left_layout.addWidget(self._build_global_theme_card(compact=True))
         left_layout.addStretch()
 
         # 右欄：YouTube 頻道儀表板
@@ -1642,7 +1675,7 @@ class SCApp(QWidget):
         outer_v.addLayout(
             self._make_page_header(
                 "SC 瀑布流與全域主題",
-                "管理贊助卡片外觀、一般與大額預覽，並一鍵同步 12 大 OBS 工具主題",
+                "管理贊助卡片外觀、一般與大額預覽，並一鍵同步所有 OBS 工具主題",
                 "waterfall",
                 "cyan",
             )
@@ -1673,32 +1706,32 @@ class SCApp(QWidget):
         ctrl_head.addStretch()
         cv.addLayout(ctrl_head)
 
-        self.btn_edit_appearance = QPushButton(" 進入編輯頁面")
-        self.btn_edit_appearance.setIcon(get_duotone_icon("palette", 16, "blue"))
-        self.btn_edit_appearance.setIconSize(QSize(16, 16))
-        self.btn_edit_appearance.setFixedHeight(40)
+        act_row = QHBoxLayout()
+        act_row.setSpacing(8)
+        self.btn_edit_appearance = QPushButton(" 編輯外觀")
+        self.btn_edit_appearance.setIcon(get_duotone_icon("palette", 15, "blue"))
+        self.btn_edit_appearance.setIconSize(QSize(15, 15))
+        self.btn_edit_appearance.setFixedHeight(38)
+        self.btn_edit_appearance.setCursor(Qt.PointingHandCursor)
         self.btn_edit_appearance.setStyleSheet(PRIMARY_BTN_STYLE)
         self.btn_edit_appearance.clicked.connect(self.go_to_editor_page)
-        cv.addWidget(self.btn_edit_appearance)
-
-        self.btn_apply_overlay = QPushButton(" 套用設定至懸浮視窗")
-        self.btn_apply_overlay.setIcon(get_duotone_icon("sparkle", 16, "cyan"))
-        self.btn_apply_overlay.setIconSize(QSize(16, 16))
-        self.btn_apply_overlay.setFixedHeight(36)
-        self.btn_apply_overlay.clicked.connect(self.apply_current_profile_to_obs)
-        cv.addWidget(self.btn_apply_overlay)
 
         self.btn_toggle_mode = QPushButton(self.get_mode_button_text())
         self.btn_toggle_mode.setIcon(get_duotone_icon("layers", 15, "slate"))
         self.btn_toggle_mode.setIconSize(QSize(15, 15))
-        self.btn_toggle_mode.setFixedHeight(36)
+        self.btn_toggle_mode.setFixedHeight(38)
+        self.btn_toggle_mode.setCursor(Qt.PointingHandCursor)
         self.btn_toggle_mode.clicked.connect(self.toggle_scroll_mode)
-        cv.addWidget(self.btn_toggle_mode)
+
+        act_row.addWidget(self.btn_edit_appearance, 1)
+        act_row.addWidget(self.btn_toggle_mode, 1)
+        cv.addLayout(act_row)
 
         self.btn_toggle_overlay = QPushButton(" 開啟 SC 瀑布懸浮視窗")
         self.btn_toggle_overlay.setIcon(get_duotone_icon("play", 16, "green"))
         self.btn_toggle_overlay.setIconSize(QSize(16, 16))
-        self.btn_toggle_overlay.setFixedHeight(44)
+        self.btn_toggle_overlay.setFixedHeight(42)
+        self.btn_toggle_overlay.setCursor(Qt.PointingHandCursor)
         self.btn_toggle_overlay.setStyleSheet(SUCCESS_BTN_STYLE)
         self.btn_toggle_overlay.clicked.connect(self.toggle_obs_window)
         cv.addWidget(self.btn_toggle_overlay)
@@ -2291,36 +2324,20 @@ class SCApp(QWidget):
 
     def _on_update_check_result(self, res: dict, manual: bool = False, from_dialog: bool = False) -> None:
         self._latest_update_info = res
-        if hasattr(self, "btn_check_update"):
-            self.btn_check_update.setEnabled(True)
+        self._refresh_system_menu_btn()
         if not isinstance(res, dict) or not res.get("ok"):
-            if hasattr(self, "btn_check_update"):
-                self.btn_check_update.setText(f" 檢查更新 · v{APP_VERSION}")
-                self.btn_check_update.setIcon(get_duotone_icon("download", 15, "blue"))
-                self.btn_check_update.setProperty("_ytsc_dark_qss", "font-size: 12px;")
-                self.btn_check_update.setStyleSheet("font-size: 12px;")
             if manual:
                 self.show_toast("目前無法連線檢查更新，請稍後再試")
             return
 
         if res.get("has_update") and res.get("download_url"):
             latest = str(res.get("latest_version") or "")
-            if hasattr(self, "btn_check_update"):
-                self.btn_check_update.setText(f" 發現新版 v{latest}！")
-                self.btn_check_update.setIcon(get_duotone_icon("sparkle", 15, "amber"))
-                self.btn_check_update.setProperty("_ytsc_dark_qss", AMBER_BTN_STYLE)
-                self.btn_check_update.setStyleSheet(remap_stylesheet_for_theme(AMBER_BTN_STYLE))
             if manual:
                 dlg = UpdateManagerDialog(self, cached_result=res, parent=self)
                 dlg.exec_()
             elif not from_dialog:
-                self.show_toast(f"發現新版本 v{latest}！點左下「發現新版」即可一鍵更新")
+                self.show_toast(f"發現新版本 v{latest}！點左下「新版 v{latest}」即可一鍵更新")
         else:
-            if hasattr(self, "btn_check_update"):
-                self.btn_check_update.setText(f" 檢查更新 · v{APP_VERSION}")
-                self.btn_check_update.setIcon(get_duotone_icon("download", 15, "blue"))
-                self.btn_check_update.setProperty("_ytsc_dark_qss", "font-size: 12px;")
-                self.btn_check_update.setStyleSheet("font-size: 12px;")
             if manual:
                 self.show_toast(f"目前已是最新版本（v{APP_VERSION}）")
 
@@ -2387,7 +2404,7 @@ class SCApp(QWidget):
         self.audience_members_only_chk.setStyleSheet(f"color: {ACCENT_GREEN}; font-weight: bold; font-size: 12px;")
         self.audience_members_only_chk.stateChanged.connect(self.refresh_audience_list)
 
-        btn_aud_tools = QPushButton(" 管理工具 ▾")
+        btn_aud_tools = QPushButton(" 管理工具")
         btn_aud_tools.setIcon(get_duotone_icon("settings", 14, "slate"))
         btn_aud_tools.setIconSize(QSize(14, 14))
         btn_aud_tools.setFixedHeight(28)
@@ -2500,7 +2517,7 @@ class SCApp(QWidget):
         self.btn_edit_tags.setToolTip("編輯此觀眾的彩色分類標籤")
         self.btn_edit_tags.clicked.connect(self.edit_selected_viewer_tags)
 
-        self.btn_viewer_more = QPushButton(" 更多 ▾")
+        self.btn_viewer_more = QPushButton(" 更多")
         self.btn_viewer_more.setIcon(get_duotone_icon("settings", 14, "slate"))
         self.btn_viewer_more.setIconSize(QSize(14, 14))
         self.btn_viewer_more.setFixedHeight(30)
@@ -4682,15 +4699,19 @@ class SCApp(QWidget):
             else (" Hide Settings" if vis else " Show Settings")
         )
         self.btn_toggle_third.setIcon(get_duotone_icon("chevron_up" if vis else "chevron_down", 15, "cyan"))
-        self.btn_lang.setText(" 語言: 繁體中文" if is_zh else " Lang: English")
+        if hasattr(self, "btn_lang"):
+            self.btn_lang.setText(" 語言: 繁體中文" if is_zh else " Lang: English")
         self.btn_test.setText(" 一鍵測試" if is_zh else " Test Alert")
+        self._refresh_theme_toggle_btn()
+        self._refresh_system_menu_btn()
 
         if hasattr(self, "btn_onboarding"):
             self.btn_onboarding.setText(" 新手導覽 · OBS 小抄" if is_zh else " Setup Guide · OBS")
         if hasattr(self, "btn_home_wizard"):
             self.btn_home_wizard.setText(" OBS 小抄" if is_zh else " OBS Guide")
-        self.btn_edit_appearance.setText(" 進入編輯頁面" if is_zh else " Open Editor")
-        self.btn_apply_overlay.setText(" 套用設定至懸浮視窗" if is_zh else " Apply to Overlay")
+        self.btn_edit_appearance.setText(" 編輯外觀" if is_zh else " Edit Style")
+        if hasattr(self, "btn_apply_overlay"):
+            self.btn_apply_overlay.setText(" 套用設定至懸浮視窗" if is_zh else " Apply to Overlay")
         self.btn_toggle_mode.setText(self.get_mode_button_text())
         self.update_obs_button_state(bool(self.obs_window and self.obs_window.isVisible()))
 
@@ -4808,7 +4829,7 @@ class SCApp(QWidget):
         ico.setPixmap(get_duotone_pixmap("palette", 17, "blue"))
         lbl_t = QLabel("全工具一鍵切換主題")
         lbl_t.setStyleSheet(f"color: {TEXT_PRIMARY}; font-weight: bold; font-size: 14px;")
-        lbl_tag = QLabel("同步 12 大 OBS 工具")
+        lbl_tag = QLabel("全域同步")
         lbl_tag.setStyleSheet(
             f"color: {ACCENT_CYAN}; background-color: {BG_CRUST}; border: 1px solid {BORDER_SUBTLE}; "
             "border-radius: 0px; padding: 1px 7px; font-size: 11px; font-weight: bold;"
@@ -4851,18 +4872,20 @@ class SCApp(QWidget):
                 try:
                     is_sel = int(btn.property("theme_idx")) == cur
                     if is_sel:
-                        btn.setStyleSheet(
+                        qss = (
                             f"QPushButton {{ background-color: {BG_ELEVATED}; color: {TEXT_PRIMARY}; "
-                            f"border: 2px solid {ACCENT_BLUE}; border-radius: 0px; font-weight: bold; "
+                            f"border: 1.5px solid {ACCENT_BLUE}; border-radius: 0px; font-weight: bold; "
                             "text-align: left; padding: 4px 10px; font-size: 12px; }"
                         )
                     else:
-                        btn.setStyleSheet(
+                        qss = (
                             f"QPushButton {{ background-color: {BG_CRUST}; color: {TEXT_SUB}; "
                             f"border: 1px solid {BORDER_SUBTLE}; border-radius: 0px; "
                             "text-align: left; padding: 4px 10px; font-size: 12px; } "
                             f"QPushButton:hover {{ border-color: {ACCENT_BLUE}; color: {TEXT_PRIMARY}; }}"
                         )
+                    btn.setProperty("_ytsc_dark_qss", qss)
+                    btn.setStyleSheet(remap_stylesheet_for_theme(qss))
                 except RuntimeError:
                     pass
 

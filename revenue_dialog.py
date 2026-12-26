@@ -2166,14 +2166,6 @@ class RevenueReportDialog(QWidget):
             hdr_v.addWidget(ls)
             hdr_h.addWidget(badge)
             hdr_h.addLayout(hdr_v, 1)
-
-            btn_recap = QPushButton(" 下播戰報卡")
-            btn_recap.setIcon(get_duotone_icon("sparkle", 15, "purple"))
-            btn_recap.setIconSize(QSize(15, 15))
-            btn_recap.setFixedHeight(36)
-            btn_recap.setCursor(Qt.PointingHandCursor)
-            btn_recap.clicked.connect(self.main_app.open_latest_stream_recap)
-            hdr_h.addWidget(btn_recap)
             main_layout.addLayout(hdr_h)
 
         # === 頂部現代控制列：分段切換 + 日期導覽 + 幣別／匯率／匯出 ===
