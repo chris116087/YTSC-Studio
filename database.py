@@ -174,6 +174,26 @@ class AudienceDatabase:
             cur.execute("CREATE INDEX IF NOT EXISTS idx_chk_viewer ON checkin_records(viewer_key, id DESC);")
             cur.execute("CREATE INDEX IF NOT EXISTS idx_chk_session ON checkin_records(session_id, rank_in_session ASC);")
 
+            # 觀眾時光膠囊資料表（跨場次記憶回信）
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS time_capsules (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    viewer_key TEXT NOT NULL,
+                    display_name TEXT DEFAULT '',
+                    platform TEXT DEFAULT 'YouTube',
+                    avatar_url TEXT DEFAULT '',
+                    message TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    unlock_at TEXT NOT NULL,
+                    delay_days INTEGER DEFAULT 7,
+                    status TEXT DEFAULT 'sealed',
+                    opened_at TEXT DEFAULT ''
+                )
+                """
+            )
+            cur.execute("CREATE INDEX IF NOT EXISTS idx_capsule_due ON time_capsules(viewer_key, status, unlock_at);")
+
             # 自動從歷史 messages 補標曾購買會員的觀眾
             cur.execute(
                 """
@@ -1904,6 +1924,224 @@ class AudienceDatabase:
             else:
                 items.sort(key=lambda x: (-x["total_checkins"], -x["current_streak"], -x["max_streak"]))
             return items[: max(1, int(limit or 100))]
+
+    # ==========================================
+    # 觀眾時光膠囊（跨場次記憶回信）與履歷摘要查詢
+    # ==========================================
+    def create_time_capsule(
+        self,
+        viewer_key: str,
+        display_name: str,
+        message: str,
+        delay_days: int = 7,
+        platform: str = "YouTube",
+        avatar_url: str = "",
+        created_at: str = "",
+    ) -> Optional[dict]:
+        if not viewer_key or not message or self._closed:
+            return None
+        days = max(0, min(3650, int(delay_days or 0)))
+        now_dt = datetime.now()
+        if created_at:
+            try:
+                now_dt = datetime.strptime(created_at, "%Y-%m-%d %H:%M:%S")
+            except ValueError:
+                pass
+        created_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
+        unlock_str = (now_dt + timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+        with self.lock:
+            if self._closed:
+                return None
+            cur = self.conn.cursor()
+            cur.execute(
+                """
+                INSERT INTO time_capsules (
+                    viewer_key, display_name, platform, avatar_url,
+                    message, created_at, unlock_at, delay_days, status, opened_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'sealed', '')
+                """,
+                (
+                    str(viewer_key),
+                    str(display_name or viewer_key),
+                    str(platform or "YouTube"),
+                    str(avatar_url or ""),
+                    str(message).strip(),
+                    created_str,
+                    unlock_str,
+                    days,
+                ),
+            )
+            cid = int(cur.lastrowid or 0)
+            self.conn.commit()
+            return {
+                "id": cid,
+                "viewer_key": str(viewer_key),
+                "display_name": str(display_name or viewer_key),
+                "platform": str(platform or "YouTube"),
+                "avatar_url": str(avatar_url or ""),
+                "message": str(message).strip(),
+                "created_at": created_str,
+                "unlock_at": unlock_str,
+                "delay_days": days,
+                "status": "sealed",
+                "opened_at": "",
+            }
+
+    def pop_due_time_capsules(self, viewer_key: str, now_ts: str = "") -> List[dict]:
+        """查詢並解封該觀眾已到期（unlock_at <= now）的所有時光膠囊。"""
+        if not viewer_key or self._closed:
+            return []
+        now_str = now_ts or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with self.lock:
+            if self._closed:
+                return []
+            cur = self.conn.cursor()
+            cur.execute(
+                """
+                SELECT * FROM time_capsules
+                WHERE viewer_key = ? AND status = 'sealed' AND unlock_at <= ?
+                ORDER BY unlock_at ASC, id ASC
+                """,
+                (str(viewer_key), now_str),
+            )
+            rows = [dict(r) for r in cur.fetchall()]
+            if rows:
+                ids = [int(r["id"]) for r in rows]
+                qmarks = ",".join("?" for _ in ids)
+                cur.execute(
+                    f"UPDATE time_capsules SET status = 'opened', opened_at = ? WHERE id IN ({qmarks})",
+                    [now_str] + ids,
+                )
+                self.conn.commit()
+                for r in rows:
+                    r["status"] = "opened"
+                    r["opened_at"] = now_str
+            return rows
+
+    def list_time_capsules(self, status: str = "all", limit: int = 200) -> List[dict]:
+        if self._closed:
+            return []
+        with self.lock:
+            if self._closed:
+                return []
+            cur = self.conn.cursor()
+            if status in ("sealed", "opened"):
+                cur.execute(
+                    """
+                    SELECT * FROM time_capsules
+                    WHERE status = ?
+                    ORDER BY CASE WHEN status = 'sealed' THEN unlock_at ELSE opened_at END DESC, id DESC
+                    LIMIT ?
+                    """,
+                    (status, max(1, int(limit or 200))),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT * FROM time_capsules
+                    ORDER BY CASE WHEN status = 'sealed' THEN 0 ELSE 1 END ASC, id DESC
+                    LIMIT ?
+                    """,
+                    (max(1, int(limit or 200)),),
+                )
+            return [dict(r) for r in cur.fetchall()]
+
+    def force_open_time_capsule(self, capsule_id: int) -> Optional[dict]:
+        if self._closed or not capsule_id:
+            return None
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        with self.lock:
+            if self._closed:
+                return None
+            cur = self.conn.cursor()
+            cur.execute("SELECT * FROM time_capsules WHERE id = ?", (int(capsule_id),))
+            row = cur.fetchone()
+            if not row:
+                return None
+            out = dict(row)
+            if out.get("status") != "opened":
+                cur.execute(
+                    "UPDATE time_capsules SET status = 'opened', opened_at = ? WHERE id = ?",
+                    (now_str, int(capsule_id)),
+                )
+                self.conn.commit()
+                out["status"] = "opened"
+                out["opened_at"] = now_str
+            return out
+
+    def delete_time_capsule(self, capsule_id: int) -> bool:
+        if self._closed or not capsule_id:
+            return False
+        with self.lock:
+            if self._closed:
+                return False
+            cur = self.conn.cursor()
+            cur.execute("DELETE FROM time_capsules WHERE id = ?", (int(capsule_id),))
+            self.conn.commit()
+            return cur.rowcount > 0
+
+    def get_viewer_history_summary(self, viewer_key: str) -> dict:
+        """供命運籤詩亭、明信片信箱讀取觀眾歷史履歷摘要（不含私人備註）。"""
+        empty = {
+            "found": False,
+            "total_sessions": 0,
+            "msg_count": 0,
+            "total_twd": 0,
+            "first_seen": "",
+            "is_member": False,
+            "member_months": 0,
+            "tags_list": [],
+            "total_checkins": 0,
+            "current_streak": 0,
+        }
+        if not viewer_key or self._closed:
+            return empty
+        with self.lock:
+            if self._closed:
+                return empty
+            cur = self.conn.cursor()
+            cur.execute("SELECT * FROM viewers WHERE viewer_key = ?", (str(viewer_key),))
+            v = cur.fetchone()
+            cur.execute(
+                "SELECT COUNT(DISTINCT session_id) AS cnt FROM messages WHERE viewer_key = ? AND COALESCE(session_id, '') != ''",
+                (str(viewer_key),),
+            )
+            ms_row = cur.fetchone()
+            msg_sessions = int(ms_row["cnt"] or 0) if ms_row else 0
+            cur.execute(
+                "SELECT COUNT(*) AS cnt, MAX(streak_after) AS mx_st FROM checkin_records WHERE viewer_key = ?",
+                (str(viewer_key),),
+            )
+            chk_row = cur.fetchone()
+            total_chk = int(chk_row["cnt"] or 0) if chk_row else 0
+            cur.execute(
+                """
+                SELECT r.streak_after
+                FROM checkin_records r
+                JOIN checkin_sessions s ON s.session_id = r.session_id
+                WHERE r.viewer_key = ?
+                ORDER BY s.seq_order DESC
+                LIMIT 1
+                """,
+                (str(viewer_key),),
+            )
+            st_row = cur.fetchone()
+            cur_streak = int(st_row["streak_after"] or 0) if st_row else 0
+            if not v and msg_sessions == 0 and total_chk == 0:
+                return empty
+            out = dict(empty)
+            out["found"] = True
+            out["total_sessions"] = max(msg_sessions, total_chk, 1 if v else 0)
+            out["total_checkins"] = total_chk
+            out["current_streak"] = cur_streak
+            if v:
+                out["msg_count"] = int(v["msg_count"] or 0)
+                out["total_twd"] = int(v["total_twd"] or 0)
+                out["first_seen"] = str(v["first_seen"] or "")
+                out["is_member"] = bool(v["is_member"])
+                out["member_months"] = int(v["member_months"] or 0)
+                out["tags_list"] = parse_viewer_tags(v["tags"] or "")
+            return out
 
     def close(self) -> None:
         with self.lock:

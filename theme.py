@@ -521,6 +521,10 @@ _OBS_OVERLAY_CLASS_NAMES = frozenset({
     "OBSVibeSeismographWindow",
     "OBSTerrariumWindow",
     "OBSRaidAuctionWindow",
+    "OBSLightstickSeaWindow",
+    "OBSTimeCapsuleWindow",
+    "OBSPostcardWindow",
+    "OBSFortuneWindow",
     "StreamerMonitorChatWindow",
     "LyricsAnimPreviewPopup",
 })

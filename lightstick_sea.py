@@ -1,0 +1,1196 @@
+"""
+「歌回應援手燈海」— 真實音樂節拍連動 ＋ 自訂偵測詞觀眾應援浮窗 (YTSC Studio v1.1)：
+1. LightstickSeaEngine    — 監聽自訂應援偵測詞／表情貼圖／SC，支援觀眾自選燈色、連刷星光浪潮與歌回真實頻譜節拍同步
+2. OBSLightstickSeaWindow — 60 FPS 透明雙層景深手燈海 OBS 浮窗（[OBS 畫面] 歌回應援手燈海）
+3. LightstickSeaDialog    — 自訂偵測詞編輯器、節拍靈敏度、燈色盤、即時 60 FPS 預覽與一鍵示範工作室
+"""
+import math
+import os
+import random
+import re
+import time
+from typing import Dict, List, Optional, Tuple
+
+from PyQt5.QtCore import QObject, QPoint, QPointF, QRectF, Qt, QTimer, pyqtSignal
+from PyQt5.QtGui import (
+    QColor,
+    QFont,
+    QIcon,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QRadialGradient,
+)
+from PyQt5.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMenu,
+    QPlainTextEdit,
+    QPushButton,
+    QScrollArea,
+    QSlider,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from config import ICON_FILE
+from icons import get_duotone_icon, get_duotone_pixmap
+from preset_styles import (
+    FRAME_STYLE_OPTIONS,
+    attach_frame_style_hover_preview,
+    draw_jp_card_frame,
+    resolve_bundled_default_font,
+)
+from theme import (
+    AMBER_BTN_STYLE,
+    BORDER_SUBTLE,
+    CYAN_BTN_STYLE,
+    MAIN_STYLESHEET,
+    PRIMARY_BTN_STYLE,
+    PURPLE_BTN_STYLE,
+    STOP_BTN_STYLE,
+    SUCCESS_BTN_STYLE,
+    TEXT_MUTED,
+    TEXT_PRIMARY,
+    TEXT_SUB,
+    apply_theme_to_widget,
+    make_card_frame,
+    remap_stylesheet_for_theme,
+)
+from utils import format_display_name
+
+PALETTE_MODES: List[Tuple[str, str, List[str]]] = [
+    (
+        "concert_vivid",
+        "演唱會星光（多色漸層・推薦）",
+        ["#ff7aa8", "#6ec6ff", "#ffd166", "#80ed99", "#c792ea", "#ff9f68", "#72efdd"],
+    ),
+    (
+        "gallery_pastel",
+        "藝廊莫蘭迪（柔和低飽和）",
+        ["#d99aa5", "#8ab4cf", "#d6be83", "#8cb89f", "#b69ec7", "#d9a982"],
+    ),
+    (
+        "warm_gold",
+        "燭光琥珀（慢歌抒情）",
+        ["#f6d38b", "#e8b068", "#fff0c4", "#d99466", "#f2c68d"],
+    ),
+    (
+        "ocean_aurora",
+        "極光海藍（清透冷色）",
+        ["#6ee7f5", "#7aa2f7", "#a5f3fc", "#9d8df1", "#67e8b9"],
+    ),
+]
+
+_COLOR_KEYWORD_MAP: List[Tuple[str, str]] = [
+    ("粉紅", "#ff85b3"),
+    ("粉", "#ff85b3"),
+    ("櫻花", "#ffa6c9"),
+    ("紅", "#ff5c77"),
+    ("橘", "#ff9f5a"),
+    ("橙", "#ff9f5a"),
+    ("金", "#ffd166"),
+    ("黃", "#ffe066"),
+    ("綠", "#7ae582"),
+    ("薄荷", "#64dfdf"),
+    ("青", "#56cfe1"),
+    ("藍", "#64b5f6"),
+    ("紫", "#c792ea"),
+    ("白", "#f4f6fb"),
+]
+
+_HEX_COLOR_RE = re.compile(r"#([0-9a-fA-F]{6})\b")
+
+KEYWORD_PRESETS: List[Tuple[str, str]] = [
+    ("歌回經典", "!應援, 888, 安可, 打call, 好聽, 拍手, 尖叫, 👏, 🔥, ✨, 🎤"),
+    ("純指令模式", "!應援, !手燈, !call"),
+    ("全場嗨歌", "!應援, 888, 666, 安可, 好聽, 好強, 神回, 最棒, 衝, 👏, 🔥, ✨, 💖, 🎶"),
+]
+
+_DEMO_NAMES = [
+    "星光觀眾A",
+    "音符聽眾B",
+    "前排應援C",
+    "夜空聽眾D",
+    "旋律旅人E",
+    "和弦聽眾F",
+    "舞台觀眾G",
+    "節拍應援H",
+]
+
+
+def parse_trigger_keywords(raw: str) -> List[str]:
+    parts = re.split(r"[,，、;\n]+", str(raw or ""))
+    out: List[str] = []
+    seen = set()
+    for p in parts:
+        tok = p.strip()
+        if not tok:
+            continue
+        low = tok.lower()
+        if low not in seen:
+            seen.add(low)
+            out.append(tok)
+    return out
+
+
+def get_lightstick_cfg(main_app) -> dict:
+    prof = (
+        main_app.get_active_profile()
+        if main_app and hasattr(main_app, "get_active_profile") and hasattr(main_app, "active_slot")
+        else {}
+    )
+    cfg = prof.setdefault("lightstick_cfg", {})
+    defaults = {
+        "enabled": True,
+        "trigger_keywords": KEYWORD_PRESETS[0][1],
+        "trigger_any_emote": True,
+        "trigger_on_sc": True,
+        "beat_sync_enabled": True,
+        "beat_sensitivity": 130,  # 50 ~ 250 (%)
+        "transparent_stage": True,  # 純透明懸浮手燈海（無外框底板）
+        "show_names": True,
+        "max_sticks": 32,
+        "stay_seconds": 180,
+        "surge_threshold": 6,
+        "palette_mode": "concert_vivid",
+        "frame_style": "ed_gallery",
+        "bg_color": "#14161b",
+        "border_color": "#383d47",
+        "accent_color": "#e0c58f",
+        "text_color": "#f4f2ec",
+        "muted_color": "#a8aeb8",
+        "font_family": resolve_bundled_default_font(),
+        "bg_opacity": 82,
+    }
+    for k, v in defaults.items():
+        if k not in cfg:
+            cfg[k] = v
+    return cfg
+
+
+def _get_palette_colors(mode: str) -> List[str]:
+    for key, _label, cols in PALETTE_MODES:
+        if key == mode:
+            return cols
+    return PALETTE_MODES[0][2]
+
+
+def _extract_requested_color(msg: str) -> Optional[str]:
+    m = _HEX_COLOR_RE.search(msg)
+    if m:
+        return "#" + m.group(1)
+    # 僅在包含「應援 / 手燈 / call」指令語境下才解析單字色名，避免一般歌詞/對話誤判顏色
+    low = msg.lower()
+    if any(k in low for k in ("!應援", "!手燈", "!call", "換色", "燈色")):
+        for word, hex_c in _COLOR_KEYWORD_MAP:
+            if word in msg:
+                return hex_c
+    return None
+
+
+class LightstickSeaEngine(QObject):
+    """管理所有觀眾手燈狀態、連刷星光浪潮與即時音頻節拍平滑器"""
+
+    updated = pyqtSignal()
+    config_changed = pyqtSignal()
+
+    def __init__(self, main_app):
+        super().__init__(main_app if isinstance(main_app, QObject) else None)
+        self.main_app = main_app
+        self.sticks: List[dict] = []
+        self.particles: List[dict] = []
+        self.wave_flash: float = 0.0
+        self.wave_x: float = -1.0  # 0..1 sweep across stage
+        self.total_cheers: int = 0
+        self._recent_cheer_ts: List[float] = []
+        self._last_wave_ts: float = 0.0
+        self._smooth_beat: float = 0.0
+        self._beat_phase: float = 0.0
+        self._last_sample_t: float = time.monotonic()
+        self.sim_beat_active: bool = False  # 預覽用模擬節拍
+
+    def cfg(self) -> dict:
+        return get_lightstick_cfg(self.main_app)
+
+    def _pick_color(self, viewer_key: str, requested: Optional[str] = None, is_vip: bool = False) -> str:
+        if requested:
+            return requested
+        if is_vip:
+            return "#ffd166"
+        cols = _get_palette_colors(str(self.cfg().get("palette_mode", "concert_vivid")))
+        idx = sum(ord(ch) for ch in str(viewer_key or "v")) % len(cols)
+        return cols[idx]
+
+    def _find_free_x(self, row: int) -> float:
+        same_row_xs = [float(s["x_norm"]) for s in self.sticks if int(s.get("row", 1)) == row]
+        best_x = random.uniform(0.06, 0.94)
+        best_dist = -1.0
+        for _ in range(14):
+            cand = random.uniform(0.05, 0.95)
+            d = min((abs(cand - x) for x in same_row_xs), default=1.0)
+            if d > best_dist:
+                best_dist = d
+                best_x = cand
+        return best_x
+
+    def spawn_or_boost(
+        self,
+        viewer_key: str,
+        display_name: str,
+        color_hex: Optional[str] = None,
+        is_member: bool = False,
+        is_vip: bool = False,
+        trigger_wave: bool = False,
+    ) -> dict:
+        cfg = self.cfg()
+        now = time.monotonic()
+        self.total_cheers += 1
+        self._recent_cheer_ts.append(now)
+        self._recent_cheer_ts = [t for t in self._recent_cheer_ts if now - t <= 8.0]
+
+        vkey = str(viewer_key or display_name or f"v_{self.total_cheers}")
+        disp = format_display_name(str(display_name or "觀眾"))[:12]
+
+        existing = None
+        for s in self.sticks:
+            if s.get("viewer_key") == vkey:
+                existing = s
+                break
+
+        if existing is not None:
+            existing["display_name"] = disp
+            existing["last_cheer_t"] = now
+            existing["boost"] = 1.0
+            if color_hex:
+                existing["color"] = color_hex
+            if is_member:
+                existing["is_member"] = True
+            if is_vip:
+                existing["is_vip"] = True
+                existing["color"] = "#ffd166"
+            stick = existing
+        else:
+            max_sticks = max(6, min(60, int(cfg.get("max_sticks", 32) or 32)))
+            if len(self.sticks) >= max_sticks:
+                # 優先淘汰最久沒互動且非 VIP 的手燈
+                self.sticks.sort(key=lambda x: (1 if x.get("is_vip") else 0, x.get("last_cheer_t", 0.0)))
+                self.sticks.pop(0)
+
+            back_cnt = sum(1 for s in self.sticks if s.get("row") == 0)
+            front_cnt = len(self.sticks) - back_cnt
+            row = 1 if (is_vip or front_cnt <= back_cnt) else 0
+            x_norm = self._find_free_x(row)
+            col = self._pick_color(vkey, requested=color_hex, is_vip=is_vip)
+            stick = {
+                "viewer_key": vkey,
+                "display_name": disp,
+                "color": col,
+                "row": row,  # 0=後排, 1=前排
+                "x_norm": x_norm,
+                "phase": random.uniform(0.0, math.tau),
+                "spawn_t": now,
+                "last_cheer_t": now,
+                "boost": 1.0,
+                "is_member": bool(is_member),
+                "is_vip": bool(is_vip),
+            }
+            self.sticks.append(stick)
+
+        # 局部星光小火花
+        self._emit_sparks(stick["x_norm"], 0.68 if stick["row"] == 1 else 0.56, stick["color"], count=6 if not is_vip else 14)
+
+        surge_th = max(2, int(cfg.get("surge_threshold", 6) or 6))
+        if trigger_wave or (len(self._recent_cheer_ts) >= surge_th and now - self._last_wave_ts >= 5.0):
+            self.trigger_crowd_wave()
+
+        self.updated.emit()
+        return stick
+
+    def _emit_sparks(self, x_norm: float, y_norm: float, color_hex: str, count: int = 8) -> None:
+        now = time.monotonic()
+        for _ in range(count):
+            ang = random.uniform(-math.pi * 0.9, -math.pi * 0.1)
+            spd = random.uniform(0.12, 0.34)
+            self.particles.append(
+                {
+                    "x": x_norm + random.uniform(-0.02, 0.02),
+                    "y": y_norm + random.uniform(-0.04, 0.04),
+                    "vx": math.cos(ang) * spd * 0.45,
+                    "vy": math.sin(ang) * spd,
+                    "size": random.uniform(2.0, 4.6),
+                    "color": color_hex,
+                    "born": now,
+                    "life": random.uniform(0.65, 1.35),
+                }
+            )
+        if len(self.particles) > 160:
+            self.particles = self.particles[-160:]
+
+    def trigger_crowd_wave(self) -> None:
+        now = time.monotonic()
+        self._last_wave_ts = now
+        self.wave_flash = 1.0
+        self.wave_x = 0.0
+        cols = _get_palette_colors(str(self.cfg().get("palette_mode", "concert_vivid")))
+        for i in range(28):
+            self._emit_sparks(
+                (i + 0.5) / 28.0,
+                random.uniform(0.45, 0.78),
+                cols[i % len(cols)],
+                count=1,
+            )
+        self.updated.emit()
+
+    def handle_chat_message(
+        self,
+        viewer_key: str,
+        display_name: str,
+        message: str,
+        is_member: bool = False,
+        has_emote: bool = False,
+    ) -> bool:
+        cfg = self.cfg()
+        if not cfg.get("enabled", True):
+            return False
+        raw_msg = str(message or "").strip()
+        if not raw_msg:
+            return False
+
+        kws = parse_trigger_keywords(str(cfg.get("trigger_keywords", "")))
+        low = raw_msg.lower()
+        matched = any(k.lower() in low for k in kws)
+        if not matched and cfg.get("trigger_any_emote", True):
+            if has_emote or "[[EMOJI:" in raw_msg:
+                matched = True
+        if not matched:
+            return False
+
+        req_col = _extract_requested_color(raw_msg)
+        self.spawn_or_boost(viewer_key, display_name, color_hex=req_col, is_member=is_member, is_vip=False)
+        return True
+
+    def handle_donation(self, display_name: str, est_twd: int = 0) -> None:
+        cfg = self.cfg()
+        if not cfg.get("enabled", True) or not cfg.get("trigger_on_sc", True):
+            return
+        vkey = f"sc_{display_name}"
+        self.spawn_or_boost(
+            vkey,
+            display_name,
+            color_hex="#ffd166",
+            is_member=True,
+            is_vip=True,
+            trigger_wave=(int(est_twd or 0) >= 150),
+        )
+
+    def spawn_demo_crowd(self, count: int = 10) -> None:
+        cols = _get_palette_colors(str(self.cfg().get("palette_mode", "concert_vivid")))
+        for i in range(count):
+            name = _DEMO_NAMES[i % len(_DEMO_NAMES)]
+            self.spawn_or_boost(
+                f"demo_{i}_{random.randint(100, 999)}",
+                name,
+                color_hex=cols[i % len(cols)],
+                is_member=(i % 3 == 0),
+                is_vip=(i == 0),
+                trigger_wave=False,
+            )
+        self.trigger_crowd_wave()
+
+    def clear_all(self) -> None:
+        self.sticks.clear()
+        self.particles.clear()
+        self.wave_flash = 0.0
+        self.wave_x = -1.0
+        self.updated.emit()
+
+    def step_animation(self) -> Tuple[float, float]:
+        """更新 60 FPS 節拍能量、手燈退場與粒子，回傳 (beat_energy, beat_phase)"""
+        now = time.monotonic()
+        dt = max(0.001, min(0.08, now - self._last_sample_t))
+        self._last_sample_t = now
+        cfg = self.cfg()
+
+        # 1. 取得真實音頻節拍能量（優先歌回即時頻譜低中頻）
+        raw_energy = 0.0
+        if cfg.get("beat_sync_enabled", True):
+            try:
+                pk = getattr(self.main_app, "page_karaoke", None)
+                if pk is not None and getattr(pk, "audio", None) is not None:
+                    bars = pk.audio.get_spectrum_bars() or []
+                    if bars:
+                        # 低頻 (0..4) 主導鼓點節拍 + 全頻平均
+                        low_slice = bars[: max(1, min(5, len(bars)))]
+                        bass = sum(float(b) for b in low_slice) / len(low_slice)
+                        mid = sum(float(b) for b in bars) / len(bars)
+                        raw_energy = min(1.0, (bass * 0.72 + mid * 0.28) * 1.45)
+            except Exception:
+                raw_energy = 0.0
+
+            if raw_energy < 0.03 and self.sim_beat_active:
+                # 預覽模擬 122 BPM 節拍脈動
+                pulse = max(0.0, math.sin(now * math.pi * 2.0 * (122.0 / 60.0)))
+                raw_energy = 0.22 + (pulse ** 3) * 0.78
+
+        sens = max(0.4, min(2.6, float(cfg.get("beat_sensitivity", 130) or 130) / 100.0))
+        target = min(1.0, raw_energy * sens)
+        # 快速上升、柔和回落（真實鼓點手感）
+        if target > self._smooth_beat:
+            self._smooth_beat += (target - self._smooth_beat) * min(1.0, dt * 18.0)
+        else:
+            self._smooth_beat += (target - self._smooth_beat) * min(1.0, dt * 5.2)
+
+        # 節拍推進相位（音樂有節奏時揮動更帶勁，無音樂時溫柔慢搖）
+        sway_speed = 2.0 + self._smooth_beat * 3.8
+        self._beat_phase = (self._beat_phase + dt * sway_speed) % (math.tau * 1000.0)
+
+        # 2. 更新手燈壽命與 boost 衰減
+        stay_s = max(15, int(cfg.get("stay_seconds", 180) or 180))
+        alive_sticks = []
+        for s in self.sticks:
+            age = now - float(s.get("last_cheer_t", now))
+            if age <= stay_s + 1.2:
+                s["boost"] = max(0.0, float(s.get("boost", 0.0)) - dt * 1.4)
+                alive_sticks.append(s)
+        self.sticks = alive_sticks
+
+        # 3. 浪潮掃過舞台
+        if self.wave_x >= 0.0:
+            self.wave_x += dt * 0.95
+            if self.wave_x > 1.25:
+                self.wave_x = -1.0
+        if self.wave_flash > 0.0:
+            self.wave_flash = max(0.0, self.wave_flash - dt * 0.9)
+
+        # 4. 粒子物理
+        alive_p = []
+        for p in self.particles:
+            p_age = now - p["born"]
+            if p_age < p["life"]:
+                p["x"] += p["vx"] * dt
+                p["y"] += p["vy"] * dt
+                p["vy"] += 0.22 * dt  # 輕柔重力
+                alive_p.append(p)
+        self.particles = alive_p
+
+        return self._smooth_beat, self._beat_phase
+
+
+def _draw_single_lightstick(
+    p: QPainter,
+    cx: float,
+    base_y: float,
+    scale: float,
+    angle_deg: float,
+    pump_y: float,
+    color_hex: str,
+    glow_strength: float,
+    alpha: float,
+    name: str,
+    show_name: bool,
+    is_member: bool,
+    is_vip: bool,
+    font_family: str,
+    text_color: str,
+) -> None:
+    if alpha <= 0.02:
+        return
+    c = QColor(color_hex)
+    if not c.isValid():
+        c = QColor("#8ab4cf")
+
+    p.save()
+    p.setOpacity(alpha)
+    p.translate(cx, base_y - pump_y)
+    p.rotate(angle_deg)
+    p.scale(scale, scale)
+
+    # 1. 柔和舞台光暈（隨節拍與連刷增強）
+    halo_r = 52.0 + glow_strength * 28.0
+    grad = QRadialGradient(QPointF(0.0, -50.0), halo_r)
+    g0 = QColor(c)
+    g0.setAlpha(int(min(235, 135 + glow_strength * 95)))
+    g1 = QColor(c)
+    g1.setAlpha(int(min(135, 48 + glow_strength * 55)))
+    g2 = QColor(c)
+    g2.setAlpha(0)
+    grad.setColorAt(0.0, g0)
+    grad.setColorAt(0.45, g1)
+    grad.setColorAt(1.0, g2)
+    p.setPen(Qt.NoPen)
+    p.setBrush(grad)
+    p.drawEllipse(QPointF(0.0, -50.0), halo_r, halo_r)
+
+    # VIP / 會員專屬外光環
+    if is_vip or is_member:
+        ring_c = QColor("#ffe29a" if is_vip else c)
+        ring_c.setAlpha(int(120 + glow_strength * 95))
+        p.setPen(QPen(ring_c, 1.3 if is_vip else 0.95))
+        p.setBrush(Qt.NoBrush)
+        rr = 14.5 + glow_strength * 5.0
+        p.drawEllipse(QPointF(0.0, -54.0), rr, rr * 1.45)
+
+    # 2. 燈管發光主體（圓角膠囊管）
+    tube_rect = QRectF(-6.2, -78.0, 12.4, 54.0)
+    tube_grad = QLinearGradient(tube_rect.left(), 0, tube_rect.right(), 0)
+    edge_c = QColor(c).darker(115)
+    core_c = QColor(255, 255, 255, 235)
+    tube_grad.setColorAt(0.0, edge_c)
+    tube_grad.setColorAt(0.32, c)
+    tube_grad.setColorAt(0.52, core_c)
+    tube_grad.setColorAt(0.74, c)
+    tube_grad.setColorAt(1.0, edge_c)
+    p.setPen(QPen(QColor(255, 255, 255, 165), 0.9))
+    p.setBrush(tube_grad)
+    p.drawRoundedRect(tube_rect, 6.2, 6.2)
+
+    # 燈頂星芒高光
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(255, 255, 255, int(170 + glow_strength * 75)))
+    p.drawEllipse(QPointF(0.0, -71.0), 3.0, 3.0)
+
+    # 3. 金屬環頸與極簡握把
+    neck_c = QColor("#e6c781" if is_vip else "#d8dce3")
+    p.setBrush(neck_c)
+    p.drawRoundedRect(QRectF(-7.2, -25.0, 14.4, 5.2), 2.0, 2.0)
+
+    grip_grad = QLinearGradient(-5.2, 0, 5.2, 0)
+    grip_grad.setColorAt(0.0, QColor("#2a2d34"))
+    grip_grad.setColorAt(0.5, QColor("#454a56"))
+    grip_grad.setColorAt(1.0, QColor("#21242b"))
+    p.setBrush(grip_grad)
+    p.setPen(QPen(QColor(255, 255, 255, 40), 0.7))
+    p.drawRoundedRect(QRectF(-5.2, -20.0, 10.4, 24.0), 3.2, 3.2)
+
+    p.restore()
+
+    # 4. 觀眾名稱小標籤（水平不傾斜，清晰易讀）
+    if show_name and name:
+        p.save()
+        p.setOpacity(alpha * 0.95)
+        f = QFont(font_family, max(8, int(9 * scale)))
+        f.setBold(is_vip or is_member)
+        p.setFont(f)
+        fm = p.fontMetrics()
+        tw = fm.horizontalAdvance(name)
+        pill_w = min(96.0, tw + 12.0)
+        pill_h = fm.height() + 4.0
+        pr = QRectF(cx - pill_w * 0.5, base_y + 4.0 * scale, pill_w, pill_h)
+        bg = QColor("#121418")
+        bg.setAlpha(178)
+        bd = QColor(c)
+        bd.setAlpha(185 if is_vip else 135)
+        p.setBrush(bg)
+        p.setPen(QPen(bd, 0.95))
+        p.drawRoundedRect(pr, 3.0, 3.0)
+        p.setPen(QColor("#ffe8ad" if is_vip else "#f4f2ec"))
+        p.drawText(pr, Qt.AlignCenter, fm.elidedText(name, Qt.ElideRight, int(pill_w - 6)))
+        p.restore()
+
+
+def render_lightstick_sea_scene(
+    p: QPainter,
+    rect: QRectF,
+    engine: LightstickSeaEngine,
+    cfg: dict,
+    beat_energy: float,
+    beat_phase: float,
+    is_preview: bool = False,
+) -> None:
+    p.setRenderHint(QPainter.Antialiasing, True)
+    p.setRenderHint(QPainter.TextAntialiasing, True)
+
+    transparent_stage = bool(cfg.get("transparent_stage", True))
+    font_family = str(cfg.get("font_family") or resolve_bundled_default_font())
+    text_color = str(cfg.get("text_color", "#f4f2ec"))
+    accent_color = str(cfg.get("accent_color", "#e0c58f"))
+    show_names = bool(cfg.get("show_names", True))
+
+    if not transparent_stage:
+        op = max(20, min(100, int(cfg.get("bg_opacity", 82) or 82)))
+        draw_jp_card_frame(
+            p,
+            rect.adjusted(6, 6, -6, -6),
+            frame_style=str(cfg.get("frame_style", "ed_gallery")),
+            bg_color=str(cfg.get("bg_color", "#14161b")),
+            bg_alpha=int(op * 2.55),
+            border_color=str(cfg.get("border_color", "#383d47")),
+            accent_color=accent_color,
+        )
+    elif is_preview:
+        # 預覽框內給深邃演唱會夜空背景，方便看清楚發光效果
+        bg = QLinearGradient(rect.left(), rect.top(), rect.left(), rect.bottom())
+        bg.setColorAt(0.0, QColor("#12151c"))
+        bg.setColorAt(1.0, QColor("#1b1e28"))
+        p.setPen(QPen(QColor("#333845"), 1.0))
+        p.setBrush(bg)
+        p.drawRect(rect.adjusted(1, 1, -1, -1))
+
+    # 底部微弱舞台氛圍霧光（隨音樂節拍呼吸）
+    w = rect.width()
+    h = rect.height()
+    stage_glow = QLinearGradient(rect.left(), rect.bottom() - h * 0.42, rect.left(), rect.bottom())
+    ac = QColor(accent_color)
+    ac.setAlpha(0)
+    ac2 = QColor(accent_color)
+    ac2.setAlpha(int(18 + beat_energy * 42 + engine.wave_flash * 38))
+    stage_glow.setColorAt(0.0, ac)
+    stage_glow.setColorAt(1.0, ac2)
+    p.setPen(Qt.NoPen)
+    p.setBrush(stage_glow)
+    p.drawRect(QRectF(rect.left() + 8, rect.bottom() - h * 0.42, w - 16, h * 0.40))
+
+    # 浪潮掃光柱
+    if engine.wave_x >= 0.0:
+        wx = rect.left() + w * engine.wave_x
+        wg = QRadialGradient(QPointF(wx, rect.bottom() - h * 0.35), max(80.0, w * 0.16))
+        wc = QColor("#fff3cf")
+        wc.setAlpha(int(75 * max(0.3, engine.wave_flash)))
+        wc0 = QColor("#fff3cf")
+        wc0.setAlpha(0)
+        wg.setColorAt(0.0, wc)
+        wg.setColorAt(1.0, wc0)
+        p.setBrush(wg)
+        p.drawRect(rect)
+
+    now = time.monotonic()
+    stay_s = max(15, int(cfg.get("stay_seconds", 180) or 180))
+
+    if not engine.sticks:
+        if is_preview or not transparent_stage:
+            p.setPen(QColor(str(cfg.get("muted_color", "#a8aeb8"))))
+            f = QFont(font_family, 10)
+            p.setFont(f)
+            kws = parse_trigger_keywords(str(cfg.get("trigger_keywords", "")))
+            hint_kw = " / ".join(kws[:4]) if kws else "!應援"
+            p.drawText(rect, Qt.AlignCenter, f"聊天室輸入 {hint_kw} 即可點亮應援手燈")
+        return
+
+    # 依景深先畫後排 (row=0) 再畫前排 (row=1)
+    ordered = sorted(engine.sticks, key=lambda s: (int(s.get("row", 1)), float(s.get("x_norm", 0.5))))
+    scale_fit = max(0.68, min(1.22, h / 230.0))
+
+    for s in ordered:
+        row = int(s.get("row", 1))
+        x_norm = float(s.get("x_norm", 0.5))
+        spawn_age = now - float(s.get("spawn_t", now))
+        idle_age = now - float(s.get("last_cheer_t", now))
+        fade_in = min(1.0, 0.25 + max(0.0, spawn_age) / 0.28)
+        fade_out = 1.0 if idle_age <= stay_s else max(0.0, 1.0 - (idle_age - stay_s) / 1.2)
+        alpha = fade_in * fade_out * (0.76 if row == 0 else 1.0)
+
+        # 浪潮經過該支手燈時額外高舉與發光
+        wave_boost = 0.0
+        if engine.wave_x >= 0.0:
+            dist = abs(engine.wave_x - x_norm)
+            if dist < 0.16:
+                wave_boost = (1.0 - dist / 0.16) ** 2
+
+        glow = min(1.3, beat_energy * 0.85 + float(s.get("boost", 0.0)) * 0.65 + wave_boost * 0.85)
+        phase = float(s.get("phase", 0.0))
+        # 節拍左右擺動角度：隨節拍同步為主、保留些微個人自然延遲
+        sway_amp = 10.0 + beat_energy * 18.0 + float(s.get("boost", 0.0)) * 10.0 + wave_boost * 12.0
+        angle = math.sin(beat_phase + phase * 0.28) * sway_amp
+        pump = (beat_energy * 14.0 + float(s.get("boost", 0.0)) * 16.0 + wave_boost * 24.0) * scale_fit
+
+        cx = rect.left() + 34.0 + (w - 68.0) * x_norm
+        base_y = rect.bottom() - (58.0 if row == 0 else 36.0) * scale_fit
+        sc = (0.78 if row == 0 else 1.0) * scale_fit * (0.85 + 0.15 * fade_in)
+
+        _draw_single_lightstick(
+            p=p,
+            cx=cx,
+            base_y=base_y,
+            scale=sc,
+            angle_deg=angle,
+            pump_y=pump,
+            color_hex=str(s.get("color", "#8ab4cf")),
+            glow_strength=glow,
+            alpha=alpha,
+            name=str(s.get("display_name", "")),
+            show_name=(show_names and (row == 1 or len(engine.sticks) <= 14)),
+            is_member=bool(s.get("is_member", False)),
+            is_vip=bool(s.get("is_vip", False)),
+            font_family=font_family,
+            text_color=text_color,
+        )
+
+    # 繪製星光火花粒子
+    for pt in engine.particles:
+        age = now - pt["born"]
+        life = max(0.05, float(pt["life"]))
+        pa = max(0.0, 1.0 - age / life)
+        px = rect.left() + w * float(pt["x"])
+        py = rect.top() + h * float(pt["y"])
+        sz = float(pt["size"]) * (0.6 + 0.4 * pa)
+        pc = QColor(pt["color"])
+        pc.setAlpha(int(230 * pa))
+        p.setPen(Qt.NoPen)
+        p.setBrush(pc)
+        p.drawEllipse(QPointF(px, py), sz, sz)
+
+
+class OBSLightstickSeaWindow(QWidget):
+    """60 FPS OBS 透明應援手燈海懸浮視窗"""
+
+    _RESIZE_EDGE = 14
+
+    def __init__(self, main_app, engine: LightstickSeaEngine):
+        super().__init__()
+        self.main_app = main_app
+        self.engine = engine
+        self.setWindowTitle("[OBS 畫面] 歌回應援手燈海")
+        if os.path.exists(ICON_FILE):
+            self.setWindowIcon(QIcon(ICON_FILE))
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Window)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_NoSystemBackground, True)
+        self.setMinimumSize(460, 180)
+        self.resize(860, 260)
+        self.setMouseTracking(True)
+
+        self._drag_pos: Optional[QPoint] = None
+        self._resizing = False
+        self._resize_start_pos: Optional[QPoint] = None
+        self._resize_start_size = None
+        self._hover_in = False
+        self._beat_energy = 0.0
+        self._beat_phase = 0.0
+
+        self._anim_timer = QTimer(self)
+        self._anim_timer.timeout.connect(self._tick)
+        self._anim_timer.start(16)
+
+        self.engine.updated.connect(self.update)
+        self.engine.config_changed.connect(self.update)
+
+    def _tick(self) -> None:
+        self._beat_energy, self._beat_phase = self.engine.step_animation()
+        self.update()
+
+    def enterEvent(self, event) -> None:
+        self._hover_in = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hover_in = False
+        self.setCursor(Qt.ArrowCursor)
+        self.update()
+        super().leaveEvent(event)
+
+    def _in_resize_corner(self, pos: QPoint) -> bool:
+        return pos.x() >= self.width() - self._RESIZE_EDGE and pos.y() >= self.height() - self._RESIZE_EDGE
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            if self._in_resize_corner(event.pos()):
+                self._resizing = True
+                self._resize_start_pos = event.globalPos()
+                self._resize_start_size = self.size()
+            else:
+                self._drag_pos = event.globalPos() - self.frameGeometry().topLeft()
+            event.accept()
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._resizing and self._resize_start_pos is not None:
+            delta = event.globalPos() - self._resize_start_pos
+            nw = max(self.minimumWidth(), self._resize_start_size.width() + delta.x())
+            nh = max(self.minimumHeight(), self._resize_start_size.height() + delta.y())
+            self.resize(nw, nh)
+            event.accept()
+            return
+        if self._drag_pos is not None and (event.buttons() & Qt.LeftButton):
+            self.move(event.globalPos() - self._drag_pos)
+            event.accept()
+            return
+        self.setCursor(Qt.SizeFDiagCursor if self._in_resize_corner(event.pos()) else Qt.OpenHandCursor)
+
+    def mouseReleaseEvent(self, event) -> None:
+        self._drag_pos = None
+        self._resizing = False
+        event.accept()
+
+    def contextMenuEvent(self, event) -> None:
+        menu = QMenu(self)
+        act_demo = menu.addAction("示範應援手燈海")
+        act_wave = menu.addAction("觸發全場星光浪潮")
+        act_clear = menu.addAction("清空目前手燈")
+        menu.addSeparator()
+        act_close = menu.addAction("關閉應援手燈海浮窗")
+        chosen = menu.exec_(event.globalPos())
+        if chosen == act_demo:
+            self.engine.spawn_demo_crowd(12)
+        elif chosen == act_wave:
+            self.engine.trigger_crowd_wave()
+        elif chosen == act_clear:
+            self.engine.clear_all()
+        elif chosen == act_close:
+            self.close()
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        cfg = self.engine.cfg()
+        render_lightstick_sea_scene(
+            p,
+            QRectF(0, 0, self.width(), self.height()),
+            self.engine,
+            cfg,
+            self._beat_energy,
+            self._beat_phase,
+            is_preview=False,
+        )
+        # 滑鼠移入時顯示淡淡對位虛線與右下縮放角標（滑鼠移開完全透明）
+        if self._hover_in:
+            pen = QPen(QColor(255, 255, 255, 110), 1.0, Qt.DashLine)
+            p.setPen(pen)
+            p.setBrush(Qt.NoBrush)
+            p.drawRect(QRectF(1.5, 1.5, self.width() - 3.0, self.height() - 3.0))
+            p.setPen(QPen(QColor(255, 255, 255, 175), 1.6))
+            w, h = self.width(), self.height()
+            p.drawLine(w - 11, h - 4, w - 4, h - 11)
+            p.drawLine(w - 7, h - 4, w - 4, h - 7)
+        p.end()
+
+    def closeEvent(self, event) -> None:
+        self._anim_timer.stop()
+        if self.main_app and hasattr(self.main_app, "on_lightstick_obs_closed"):
+            self.main_app.on_lightstick_obs_closed()
+        super().closeEvent(event)
+
+
+class _LightstickPreviewCanvas(QWidget):
+    """工作室內建 60 FPS 即時預覽舞台"""
+
+    def __init__(self, engine: LightstickSeaEngine, parent=None):
+        super().__init__(parent)
+        self.engine = engine
+        self.setMinimumHeight(210)
+        self._beat_energy = 0.0
+        self._beat_phase = 0.0
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start(25)
+
+    def _tick(self) -> None:
+        self._beat_energy, self._beat_phase = self.engine.step_animation()
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        render_lightstick_sea_scene(
+            p,
+            QRectF(0, 0, self.width(), self.height()),
+            self.engine,
+            self.engine.cfg(),
+            self._beat_energy,
+            self._beat_phase,
+            is_preview=True,
+        )
+        p.end()
+
+
+class LightstickSeaDialog(QDialog):
+    """[設定] 歌回應援手燈海工作室"""
+
+    def __init__(self, main_app, engine: LightstickSeaEngine, parent=None):
+        super().__init__(parent or main_app)
+        self.main_app = main_app
+        self.engine = engine
+        self.setWindowTitle("[設定] 歌回應援手燈海工作室")
+        if os.path.exists(ICON_FILE):
+            self.setWindowIcon(QIcon(ICON_FILE))
+        self.setMinimumSize(780, 620)
+        self.resize(840, 680)
+        self.setProperty("_ytsc_dark_qss", MAIN_STYLESHEET)
+        self.setStyleSheet(remap_stylesheet_for_theme(MAIN_STYLESHEET))
+
+        self._loading = True
+        self._init_ui()
+        self._load_cfg()
+        self._loading = False
+        apply_theme_to_widget(self)
+
+    def _init_ui(self) -> None:
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 18, 20, 18)
+        root.setSpacing(12)
+
+        # 頂部標題列
+        hdr = QHBoxLayout()
+        hdr.setSpacing(10)
+        ico = QLabel()
+        ico.setPixmap(get_duotone_pixmap("music", 22, "cyan"))
+        t_v = QVBoxLayout()
+        t_v.setSpacing(2)
+        t_lbl = QLabel("歌回「真實節拍」觀眾應援手燈海")
+        t_lbl.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {TEXT_PRIMARY};")
+        s_lbl = QLabel("可自由調整聊天室偵測詞；觀眾刷應援詞或貼圖即點亮專屬手燈，隨歌回即時音頻節拍一起揮舞。")
+        s_lbl.setStyleSheet(f"font-size: 12px; color: {TEXT_SUB};")
+        t_v.addWidget(t_lbl)
+        t_v.addWidget(s_lbl)
+        hdr.addWidget(ico)
+        hdr.addLayout(t_v, 1)
+
+        self.btn_obs = QPushButton(" 開啟手燈海 (OBS)")
+        self.btn_obs.setIcon(get_duotone_icon("play", 15, "cyan"))
+        self.btn_obs.setFixedHeight(36)
+        self.btn_obs.setStyleSheet(CYAN_BTN_STYLE)
+        self.btn_obs.setCursor(Qt.PointingHandCursor)
+        self.btn_obs.clicked.connect(lambda: self.main_app.toggle_lightstick_obs())
+        hdr.addWidget(self.btn_obs)
+        root.addLayout(hdr)
+
+        # 即時預覽舞台卡
+        prev_card = make_card_frame()
+        pv = QVBoxLayout(prev_card)
+        pv.setContentsMargins(14, 12, 14, 12)
+        pv.setSpacing(8)
+        p_top = QHBoxLayout()
+        plbl = QLabel("即時舞台預覽（支援滑鼠於 OBS 浮窗右下角拖曳縮放）")
+        plbl.setStyleSheet(f"font-size: 12px; font-weight: bold; color: {TEXT_PRIMARY};")
+        p_top.addWidget(plbl)
+        p_top.addStretch()
+        self.chk_sim_beat = QCheckBox("預覽模擬 122 BPM 節拍")
+        self.chk_sim_beat.setChecked(True)
+        self.chk_sim_beat.toggled.connect(self._on_sim_beat_toggled)
+        p_top.addWidget(self.chk_sim_beat)
+        pv.addLayout(p_top)
+
+        self.preview_canvas = _LightstickPreviewCanvas(self.engine, self)
+        pv.addWidget(self.preview_canvas)
+
+        p_btns = QHBoxLayout()
+        p_btns.setSpacing(8)
+        btn_demo = QPushButton(" 試放 12 支應援手燈")
+        btn_demo.setIcon(get_duotone_icon("sparkle", 14, "amber"))
+        btn_demo.setFixedHeight(32)
+        btn_demo.setStyleSheet(AMBER_BTN_STYLE)
+        btn_demo.clicked.connect(lambda: self.engine.spawn_demo_crowd(12))
+
+        btn_wave = QPushButton(" 觸發星光浪潮")
+        btn_wave.setIcon(get_duotone_icon("music", 14, "purple"))
+        btn_wave.setFixedHeight(32)
+        btn_wave.setStyleSheet(PURPLE_BTN_STYLE)
+        btn_wave.clicked.connect(self.engine.trigger_crowd_wave)
+
+        btn_clr = QPushButton(" 清空手燈")
+        btn_clr.setIcon(get_duotone_icon("trash", 14, "rose"))
+        btn_clr.setFixedHeight(32)
+        btn_clr.clicked.connect(self.engine.clear_all)
+
+        p_btns.addWidget(btn_demo)
+        p_btns.addWidget(btn_wave)
+        p_btns.addWidget(btn_clr)
+        p_btns.addStretch()
+        pv.addLayout(p_btns)
+        root.addWidget(prev_card)
+
+        # 下方設定區（雙欄、無橫向捲軸）
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
+        body = QWidget()
+        body.setStyleSheet("background: transparent;")
+        cols = QHBoxLayout(body)
+        cols.setContentsMargins(0, 0, 2, 0)
+        cols.setSpacing(12)
+
+        # 左欄：自訂偵測詞與觸發規則
+        left_card = make_card_frame()
+        lv = QVBoxLayout(left_card)
+        lv.setContentsMargins(14, 12, 14, 12)
+        lv.setSpacing(8)
+
+        l_title = QLabel("自訂應援偵測詞（逗號或換行分隔，不分大小寫）")
+        l_title.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {TEXT_PRIMARY};")
+        lv.addWidget(l_title)
+
+        self.chk_enabled = QCheckBox("啟用聊天室應援偵測")
+        self.chk_enabled.toggled.connect(self._save)
+        lv.addWidget(self.chk_enabled)
+
+        self.txt_keywords = QPlainTextEdit()
+        self.txt_keywords.setFixedHeight(86)
+        self.txt_keywords.setPlaceholderText("例如：!應援, 888, 安可, 打call, 好聽")
+        self.txt_keywords.textChanged.connect(self._save)
+        lv.addWidget(self.txt_keywords)
+
+        # 一鍵偵測詞組快捷
+        pre_row = QHBoxLayout()
+        pre_row.setSpacing(6)
+        for pname, pval in KEYWORD_PRESETS:
+            b = QPushButton(pname)
+            b.setFixedHeight(26)
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(lambda _c=False, v=pval: self.txt_keywords.setPlainText(v))
+            pre_row.addWidget(b)
+        lv.addLayout(pre_row)
+
+        tip = QLabel("觀眾還可加色名指定燈色（例如「!應援 粉」、「!應援 藍」或色碼 #88ccff）。")
+        tip.setWordWrap(True)
+        tip.setStyleSheet(f"font-size: 11px; color: {TEXT_MUTED};")
+        lv.addWidget(tip)
+
+        self.chk_emote = QCheckBox("頻道會員表情貼圖也自動觸發應援")
+        self.chk_emote.toggled.connect(self._save)
+        lv.addWidget(self.chk_emote)
+
+        self.chk_sc = QCheckBox("收到 SC / 斗內時點亮「黃金雙環 VIP 手燈」並觸發浪潮")
+        self.chk_sc.toggled.connect(self._save)
+        lv.addWidget(self.chk_sc)
+        lv.addStretch()
+
+        # 右欄：節拍連動與外觀參數
+        right_card = make_card_frame()
+        rv = QVBoxLayout(right_card)
+        rv.setContentsMargins(14, 12, 14, 12)
+        rv.setSpacing(8)
+
+        r_title = QLabel("節拍連動與舞台風格")
+        r_title.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {TEXT_PRIMARY};")
+        rv.addWidget(r_title)
+
+        self.chk_beat = QCheckBox("同步歌回即時音頻頻譜節拍")
+        self.chk_beat.toggled.connect(self._save)
+        rv.addWidget(self.chk_beat)
+
+        sens_row = QHBoxLayout()
+        sens_row.addWidget(QLabel("節拍靈敏度："))
+        self.sld_sens = QSlider(Qt.Horizontal)
+        self.sld_sens.setRange(50, 250)
+        self.sld_sens.valueChanged.connect(self._on_sens_changed)
+        self.lbl_sens = QLabel("130%")
+        self.lbl_sens.setFixedWidth(42)
+        sens_row.addWidget(self.sld_sens, 1)
+        sens_row.addWidget(self.lbl_sens)
+        rv.addLayout(sens_row)
+
+        pal_row = QHBoxLayout()
+        pal_row.addWidget(QLabel("手燈色系："))
+        self.cmb_palette = QComboBox()
+        for key, label, _cols in PALETTE_MODES:
+            self.cmb_palette.addItem(label, key)
+        self.cmb_palette.currentIndexChanged.connect(self._save)
+        pal_row.addWidget(self.cmb_palette, 1)
+        rv.addLayout(pal_row)
+
+        frm_row = QHBoxLayout()
+        frm_row.addWidget(QLabel("畫框版型："))
+        self.cmb_frame = QComboBox()
+        for fid, fname in FRAME_STYLE_OPTIONS:
+            self.cmb_frame.addItem(fname, fid)
+        self.cmb_frame.currentIndexChanged.connect(self._save)
+        attach_frame_style_hover_preview(self.cmb_frame)
+        frm_row.addWidget(self.cmb_frame, 1)
+        rv.addLayout(frm_row)
+
+        self.chk_transparent = QCheckBox("純透明懸浮舞台（無外框底板，直接疊在直播畫面上）")
+        self.chk_transparent.toggled.connect(self._save)
+        rv.addWidget(self.chk_transparent)
+
+        self.chk_names = QCheckBox("在手燈下方顯示觀眾名稱標籤")
+        self.chk_names.toggled.connect(self._save)
+        rv.addWidget(self.chk_names)
+
+        num_row = QHBoxLayout()
+        num_row.setSpacing(8)
+        num_row.addWidget(QLabel("上限"))
+        self.spn_max = QSpinBox()
+        self.spn_max.setRange(6, 60)
+        self.spn_max.valueChanged.connect(self._save)
+        num_row.addWidget(self.spn_max)
+
+        num_row.addWidget(QLabel("停留(秒)"))
+        self.spn_stay = QSpinBox()
+        self.spn_stay.setRange(15, 900)
+        self.spn_stay.valueChanged.connect(self._save)
+        num_row.addWidget(self.spn_stay)
+
+        num_row.addWidget(QLabel("浪潮門檻"))
+        self.spn_surge = QSpinBox()
+        self.spn_surge.setRange(2, 30)
+        self.spn_surge.valueChanged.connect(self._save)
+        num_row.addWidget(self.spn_surge)
+        rv.addLayout(num_row)
+        rv.addStretch()
+
+        cols.addWidget(left_card, 1)
+        cols.addWidget(right_card, 1)
+        scroll.setWidget(body)
+        root.addWidget(scroll, 1)
+
+        self.engine.sim_beat_active = True
+
+    def _on_sim_beat_toggled(self, checked: bool) -> None:
+        self.engine.sim_beat_active = bool(checked)
+
+    def _on_sens_changed(self, val: int) -> None:
+        self.lbl_sens.setText(f"{val}%")
+        self._save()
+
+    def _load_cfg(self) -> None:
+        cfg = self.engine.cfg()
+        self.chk_enabled.setChecked(bool(cfg.get("enabled", True)))
+        self.txt_keywords.setPlainText(str(cfg.get("trigger_keywords", KEYWORD_PRESETS[0][1])))
+        self.chk_emote.setChecked(bool(cfg.get("trigger_any_emote", True)))
+        self.chk_sc.setChecked(bool(cfg.get("trigger_on_sc", True)))
+        self.chk_beat.setChecked(bool(cfg.get("beat_sync_enabled", True)))
+        sens = int(cfg.get("beat_sensitivity", 130) or 130)
+        self.sld_sens.setValue(sens)
+        self.lbl_sens.setText(f"{sens}%")
+        pi = self.cmb_palette.findData(str(cfg.get("palette_mode", "concert_vivid")))
+        if pi >= 0:
+            self.cmb_palette.setCurrentIndex(pi)
+        fi = self.cmb_frame.findData(str(cfg.get("frame_style", "ed_gallery")))
+        if fi >= 0:
+            self.cmb_frame.setCurrentIndex(fi)
+        self.chk_transparent.setChecked(bool(cfg.get("transparent_stage", True)))
+        self.chk_names.setChecked(bool(cfg.get("show_names", True)))
+        self.spn_max.setValue(int(cfg.get("max_sticks", 32) or 32))
+        self.spn_stay.setValue(int(cfg.get("stay_seconds", 180) or 180))
+        self.spn_surge.setValue(int(cfg.get("surge_threshold", 6) or 6))
+
+    def _save(self, *_args) -> None:
+        if self._loading:
+            return
+        cfg = self.engine.cfg()
+        cfg["enabled"] = self.chk_enabled.isChecked()
+        cfg["trigger_keywords"] = self.txt_keywords.toPlainText().strip()
+        cfg["trigger_any_emote"] = self.chk_emote.isChecked()
+        cfg["trigger_on_sc"] = self.chk_sc.isChecked()
+        cfg["beat_sync_enabled"] = self.chk_beat.isChecked()
+        cfg["beat_sensitivity"] = int(self.sld_sens.value())
+        cfg["palette_mode"] = str(self.cmb_palette.currentData() or "concert_vivid")
+        cfg["frame_style"] = str(self.cmb_frame.currentData() or "ed_gallery")
+        cfg["transparent_stage"] = self.chk_transparent.isChecked()
+        cfg["show_names"] = self.chk_names.isChecked()
+        cfg["max_sticks"] = int(self.spn_max.value())
+        cfg["stay_seconds"] = int(self.spn_stay.value())
+        cfg["surge_threshold"] = int(self.spn_surge.value())
+        self.engine.config_changed.emit()
+        if self.main_app and hasattr(self.main_app, "save_config"):
+            self.main_app.save_config()
+
+    def update_obs_btn_state(self, is_open: bool) -> None:
+        if is_open:
+            self.btn_obs.setText(" 關閉手燈海 (OBS)")
+            self.btn_obs.setIcon(get_duotone_icon("stop", 15, "rose"))
+            self.btn_obs.setStyleSheet(STOP_BTN_STYLE)
+        else:
+            self.btn_obs.setText(" 開啟手燈海 (OBS)")
+            self.btn_obs.setIcon(get_duotone_icon("play", 15, "cyan"))
+            self.btn_obs.setStyleSheet(CYAN_BTN_STYLE)
+
+    def closeEvent(self, event) -> None:
+        self.engine.sim_beat_active = False
+        self.preview_canvas._timer.stop()
+        super().closeEvent(event)

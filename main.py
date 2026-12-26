@@ -194,6 +194,10 @@ from workers import (
     TwitchWorker,
     VODRecoveryWorker,
 )
+from lightstick_sea import LightstickSeaDialog, LightstickSeaEngine, OBSLightstickSeaWindow
+from time_capsule import OBSTimeCapsuleWindow, TimeCapsuleDialog, TimeCapsuleEngine
+from postcard_mailbox import OBSPostcardWindow, PostcardMailboxDialog, PostcardMailboxEngine
+from fortune_shrine import FortuneShrineDialog, FortuneShrineEngine, OBSFortuneWindow
 
 
 def _format_soft_status_text(raw_text: str) -> str:
@@ -447,6 +451,10 @@ DEFAULT_TOOLS_ORDER = [
     "vibe",
     "terrarium",
     "raid_auction",
+    "lightstick_sea",
+    "time_capsule",
+    "postcard_mailbox",
+    "fortune_shrine",
 ]
 
 
@@ -808,6 +816,14 @@ class SCApp(QWidget):
         self.terrarium_obs_window = None
         self.raid_window = None
         self.raid_obs_window = None
+        self.lightstick_window = None
+        self.lightstick_obs_window = None
+        self.time_capsule_window = None
+        self.time_capsule_obs_window = None
+        self.postcard_window = None
+        self.postcard_obs_window = None
+        self.fortune_window = None
+        self.fortune_obs_window = None
         self.bgm_manager_window = None
         self.dialog_preview_canvas = None
         self.interactive_engine = InteractiveEngine(self)
@@ -816,6 +832,10 @@ class SCApp(QWidget):
         self.vibe_engine = VibeSeismographEngine(self)
         self.terrarium_engine = TerrariumEngine(self)
         self.raid_engine = RaidAuctionEngine(self)
+        self.lightstick_engine = LightstickSeaEngine(self)
+        self.time_capsule_engine = TimeCapsuleEngine(self)
+        self.postcard_engine = PostcardMailboxEngine(self)
+        self.fortune_engine = FortuneShrineEngine(self)
         self.checkin_engine.checked_in.connect(self.terrarium_engine.handle_checkin_event)
         self.bgm_engine = BgmAudioEngine(self)
         self._loading_bgm_cfg = False
@@ -2108,6 +2128,114 @@ class SCApp(QWidget):
         rd_btn_row.addWidget(self.btn_raid_obs, 1)
         rdv.addLayout(rd_btn_row)
 
+        # 14. 歌回「真實節拍」觀眾應援手燈海
+        card_ls, lsv = _make_tool_card(
+            "lightstick_sea",
+            "music",
+            "cyan",
+            "歌回應援手燈海（節拍連動）",
+            ACCENT_CYAN,
+            "可自由設定聊天室應援偵測詞與燈色；觀眾刷詞或貼圖即點亮專屬手燈，並隨歌回即時音頻頻譜節拍一起揮舞與發射星光浪潮。",
+        )
+        ls_btn_row = QHBoxLayout()
+        ls_btn_row.setSpacing(8)
+        self.btn_lightstick_mgr = QPushButton(" 偵測詞與舞台設定")
+        self.btn_lightstick_mgr.setIcon(get_duotone_icon("settings", 15, "slate"))
+        self.btn_lightstick_mgr.setIconSize(QSize(15, 15))
+        self.btn_lightstick_mgr.setFixedHeight(38)
+        self.btn_lightstick_mgr.clicked.connect(self.open_lightstick_manager)
+
+        self.btn_lightstick_obs = QPushButton(" 開啟手燈海 (OBS)")
+        self.btn_lightstick_obs.setIcon(get_duotone_icon("play", 15, "cyan"))
+        self.btn_lightstick_obs.setIconSize(QSize(15, 15))
+        self.btn_lightstick_obs.setFixedHeight(38)
+        self.btn_lightstick_obs.setStyleSheet(CYAN_BTN_STYLE)
+        self.btn_lightstick_obs.clicked.connect(self.toggle_lightstick_obs)
+        ls_btn_row.addWidget(self.btn_lightstick_mgr, 1)
+        ls_btn_row.addWidget(self.btn_lightstick_obs, 1)
+        lsv.addLayout(ls_btn_row)
+
+        # 15. 觀眾「時光膠囊」火漆信封
+        card_tc, tcv = _make_tool_card(
+            "time_capsule",
+            "calendar",
+            "amber",
+            "觀眾時光膠囊（火漆信封）",
+            ACCENT_YELLOW,
+            "觀眾輸入 !膠囊 30天 留言即可封存進資料庫；到期後只要該觀眾再次進台講第一句話，OBS 即自動拆封火漆信封播報。",
+        )
+        tc_btn_row = QHBoxLayout()
+        tc_btn_row.setSpacing(8)
+        self.btn_time_capsule_mgr = QPushButton(" 膠囊檔案室與設定")
+        self.btn_time_capsule_mgr.setIcon(get_duotone_icon("settings", 15, "slate"))
+        self.btn_time_capsule_mgr.setIconSize(QSize(15, 15))
+        self.btn_time_capsule_mgr.setFixedHeight(38)
+        self.btn_time_capsule_mgr.clicked.connect(self.open_time_capsule_manager)
+
+        self.btn_time_capsule_obs = QPushButton(" 開啟時光膠囊 (OBS)")
+        self.btn_time_capsule_obs.setIcon(get_duotone_icon("play", 15, "amber"))
+        self.btn_time_capsule_obs.setIconSize(QSize(15, 15))
+        self.btn_time_capsule_obs.setFixedHeight(38)
+        self.btn_time_capsule_obs.setStyleSheet(AMBER_BTN_STYLE)
+        self.btn_time_capsule_obs.clicked.connect(self.toggle_time_capsule_obs)
+        tc_btn_row.addWidget(self.btn_time_capsule_mgr, 1)
+        tc_btn_row.addWidget(self.btn_time_capsule_obs, 1)
+        tcv.addLayout(tc_btn_row)
+
+        # 16. 深夜電台「觀眾明信片信箱」
+        card_pc, pcv = _make_tool_card(
+            "postcard_mailbox",
+            "chat",
+            "blue",
+            "深夜電台觀眾明信片信箱",
+            ACCENT_BLUE,
+            "審核制投稿信箱：!投稿 或 SC 先進後台待讀清單，主播挑選抽出展示於 OBS（附齒孔郵票與郵戳），唸完一鍵蓋章已讀。",
+        )
+        pc_btn_row = QHBoxLayout()
+        pc_btn_row.setSpacing(8)
+        self.btn_postcard_mgr = QPushButton(" 開啟審核信箱")
+        self.btn_postcard_mgr.setIcon(get_duotone_icon("settings", 15, "slate"))
+        self.btn_postcard_mgr.setIconSize(QSize(15, 15))
+        self.btn_postcard_mgr.setFixedHeight(38)
+        self.btn_postcard_mgr.clicked.connect(self.open_postcard_manager)
+
+        self.btn_postcard_obs = QPushButton(" 開啟明信片 (OBS)")
+        self.btn_postcard_obs.setIcon(get_duotone_icon("play", 15, "blue"))
+        self.btn_postcard_obs.setIconSize(QSize(15, 15))
+        self.btn_postcard_obs.setFixedHeight(38)
+        self.btn_postcard_obs.setStyleSheet(PRIMARY_BTN_STYLE)
+        self.btn_postcard_obs.clicked.connect(self.toggle_postcard_obs)
+        pc_btn_row.addWidget(self.btn_postcard_mgr, 1)
+        pc_btn_row.addWidget(self.btn_postcard_obs, 1)
+        pcv.addLayout(pc_btn_row)
+
+        # 17. 今日命運籤詩亭（結合觀眾履歷）
+        card_ft, ftv = _make_tool_card(
+            "fortune_shrine",
+            "sparkle",
+            "purple",
+            "今日命運籤詩亭（版畫翻牌）",
+            ACCENT_PURPLE,
+            "聊天室輸入 !抽籤 抽出結合觀眾陪伴場次與連簽紀錄的專屬運勢與宜忌，SC 自動贈金箔特等籤，並支援自訂台梗籤庫。",
+        )
+        ft_btn_row = QHBoxLayout()
+        ft_btn_row.setSpacing(8)
+        self.btn_fortune_mgr = QPushButton(" 籤庫與設定")
+        self.btn_fortune_mgr.setIcon(get_duotone_icon("settings", 15, "slate"))
+        self.btn_fortune_mgr.setIconSize(QSize(15, 15))
+        self.btn_fortune_mgr.setFixedHeight(38)
+        self.btn_fortune_mgr.clicked.connect(self.open_fortune_manager)
+
+        self.btn_fortune_obs = QPushButton(" 開啟籤詩亭 (OBS)")
+        self.btn_fortune_obs.setIcon(get_duotone_icon("play", 15, "purple"))
+        self.btn_fortune_obs.setIconSize(QSize(15, 15))
+        self.btn_fortune_obs.setFixedHeight(38)
+        self.btn_fortune_obs.setStyleSheet(PURPLE_BTN_STYLE)
+        self.btn_fortune_obs.clicked.connect(self.toggle_fortune_obs)
+        ft_btn_row.addWidget(self.btn_fortune_mgr, 1)
+        ft_btn_row.addWidget(self.btn_fortune_obs, 1)
+        ftv.addLayout(ft_btn_row)
+
         self.tools_grid.setColumnStretch(0, 1)
         self.tools_grid.setColumnStretch(1, 1)
 
@@ -3280,6 +3408,19 @@ class SCApp(QWidget):
         if getattr(self, "raid_engine", None) is not None:
             self.raid_engine.handle_chat_message(_chat_disp, _chat_txt, is_member=_chat_mem)
 
+        # 餵入 v1.1 四大創意互動引擎：歌回應援手燈海、觀眾時光膠囊、深夜明信片信箱、今日命運籤詩亭
+        _chat_plat = str(data.get("platform", "YouTube") or "YouTube")
+        _chat_avatar = str(data.get("avatar_url", "") or "")
+        _has_emote = bool("[[EMOJI:" in _chat_txt or data.get("emotes"))
+        if getattr(self, "lightstick_engine", None) is not None:
+            self.lightstick_engine.handle_chat_message(vkey, _chat_disp, _chat_txt, is_member=_chat_mem, has_emote=_has_emote)
+        if getattr(self, "time_capsule_engine", None) is not None:
+            self.time_capsule_engine.handle_chat_message(vkey, _chat_disp, _chat_txt, platform=_chat_plat, avatar_url=_chat_avatar)
+        if getattr(self, "postcard_engine", None) is not None:
+            self.postcard_engine.handle_chat_message(vkey, _chat_disp, _chat_txt)
+        if getattr(self, "fortune_engine", None) is not None:
+            self.fortune_engine.handle_chat_message(vkey, _chat_disp, _chat_txt, is_member=_chat_mem)
+
         # 修復 v0.6 嚴重 Bug：無論停留在哪個分頁，每一則訊息都正確觸發關鍵字計數！
         self.check_keyword_counter(data)
 
@@ -4287,6 +4428,159 @@ class SCApp(QWidget):
         if self.raid_window and self.raid_window.isVisible():
             self.raid_window.update_obs_btn_state(False)
 
+    # ==========================================
+    # v1.1 四大創意互動工具：應援手燈海 / 時光膠囊 / 明信片信箱 / 命運籤詩亭
+    # ==========================================
+    def open_lightstick_manager(self) -> None:
+        if self.lightstick_window is None or not self.lightstick_window.isVisible():
+            self.lightstick_window = LightstickSeaDialog(self, self.lightstick_engine, parent=self)
+            self.lightstick_window.update_obs_btn_state(
+                bool(self.lightstick_obs_window and self.lightstick_obs_window.isVisible())
+            )
+            self.lightstick_window.show()
+        else:
+            self.lightstick_window.raise_()
+            self.lightstick_window.activateWindow()
+
+    def toggle_lightstick_obs(self) -> None:
+        if self.lightstick_obs_window and self.lightstick_obs_window.isVisible():
+            self._save_window_pos("obs_lightstick", self.lightstick_obs_window)
+            self.lightstick_obs_window.close()
+        else:
+            self.lightstick_obs_window = OBSLightstickSeaWindow(self, self.lightstick_engine)
+            self._restore_window_pos("obs_lightstick", self.lightstick_obs_window)
+            self.lightstick_obs_window.show()
+            if hasattr(self, "btn_lightstick_obs"):
+                self.btn_lightstick_obs.setText(" 關閉手燈海")
+                self.btn_lightstick_obs.setIcon(get_duotone_icon("stop", 15, "rose"))
+                self.btn_lightstick_obs.setStyleSheet(STOP_BTN_STYLE)
+            if self.lightstick_window and self.lightstick_window.isVisible():
+                self.lightstick_window.update_obs_btn_state(True)
+            self.show_toast(f"已開啟浮窗｜OBS 視窗擷取請選：{self.lightstick_obs_window.windowTitle()}")
+
+    def on_lightstick_obs_closed(self) -> None:
+        self._save_window_pos("obs_lightstick", self.lightstick_obs_window)
+        self.lightstick_obs_window = None
+        if hasattr(self, "btn_lightstick_obs"):
+            self.btn_lightstick_obs.setText(" 開啟手燈海 (OBS)")
+            self.btn_lightstick_obs.setIcon(get_duotone_icon("play", 15, "cyan"))
+            self.btn_lightstick_obs.setStyleSheet(CYAN_BTN_STYLE)
+        if self.lightstick_window and self.lightstick_window.isVisible():
+            self.lightstick_window.update_obs_btn_state(False)
+
+    def open_time_capsule_manager(self) -> None:
+        if self.time_capsule_window is None or not self.time_capsule_window.isVisible():
+            self.time_capsule_window = TimeCapsuleDialog(self, self.time_capsule_engine, parent=self)
+            self.time_capsule_window.update_obs_btn_state(
+                bool(self.time_capsule_obs_window and self.time_capsule_obs_window.isVisible())
+            )
+            self.time_capsule_window.show()
+        else:
+            self.time_capsule_window.refresh_table()
+            self.time_capsule_window.raise_()
+            self.time_capsule_window.activateWindow()
+
+    def toggle_time_capsule_obs(self) -> None:
+        if self.time_capsule_obs_window and self.time_capsule_obs_window.isVisible():
+            self._save_window_pos("obs_time_capsule", self.time_capsule_obs_window)
+            self.time_capsule_obs_window.close()
+        else:
+            self.time_capsule_obs_window = OBSTimeCapsuleWindow(self, self.time_capsule_engine)
+            self._restore_window_pos("obs_time_capsule", self.time_capsule_obs_window)
+            self.time_capsule_obs_window.show()
+            if hasattr(self, "btn_time_capsule_obs"):
+                self.btn_time_capsule_obs.setText(" 關閉時光膠囊")
+                self.btn_time_capsule_obs.setIcon(get_duotone_icon("stop", 15, "rose"))
+                self.btn_time_capsule_obs.setStyleSheet(STOP_BTN_STYLE)
+            if self.time_capsule_window and self.time_capsule_window.isVisible():
+                self.time_capsule_window.update_obs_btn_state(True)
+            self.show_toast(f"已開啟浮窗｜OBS 視窗擷取請選：{self.time_capsule_obs_window.windowTitle()}")
+
+    def on_time_capsule_obs_closed(self) -> None:
+        self._save_window_pos("obs_time_capsule", self.time_capsule_obs_window)
+        self.time_capsule_obs_window = None
+        if hasattr(self, "btn_time_capsule_obs"):
+            self.btn_time_capsule_obs.setText(" 開啟時光膠囊 (OBS)")
+            self.btn_time_capsule_obs.setIcon(get_duotone_icon("play", 15, "amber"))
+            self.btn_time_capsule_obs.setStyleSheet(AMBER_BTN_STYLE)
+        if self.time_capsule_window and self.time_capsule_window.isVisible():
+            self.time_capsule_window.update_obs_btn_state(False)
+
+    def open_postcard_manager(self) -> None:
+        if self.postcard_window is None or not self.postcard_window.isVisible():
+            self.postcard_window = PostcardMailboxDialog(self, self.postcard_engine, parent=self)
+            self.postcard_window.update_obs_btn_state(
+                bool(self.postcard_obs_window and self.postcard_obs_window.isVisible())
+            )
+            self.postcard_window.show()
+        else:
+            self.postcard_window.refresh_inbox()
+            self.postcard_window.raise_()
+            self.postcard_window.activateWindow()
+
+    def toggle_postcard_obs(self) -> None:
+        if self.postcard_obs_window and self.postcard_obs_window.isVisible():
+            self._save_window_pos("obs_postcard", self.postcard_obs_window)
+            self.postcard_obs_window.close()
+        else:
+            self.postcard_obs_window = OBSPostcardWindow(self, self.postcard_engine)
+            self._restore_window_pos("obs_postcard", self.postcard_obs_window)
+            self.postcard_obs_window.show()
+            if hasattr(self, "btn_postcard_obs"):
+                self.btn_postcard_obs.setText(" 關閉明信片")
+                self.btn_postcard_obs.setIcon(get_duotone_icon("stop", 15, "rose"))
+                self.btn_postcard_obs.setStyleSheet(STOP_BTN_STYLE)
+            if self.postcard_window and self.postcard_window.isVisible():
+                self.postcard_window.update_obs_btn_state(True)
+            self.show_toast(f"已開啟浮窗｜OBS 視窗擷取請選：{self.postcard_obs_window.windowTitle()}")
+
+    def on_postcard_obs_closed(self) -> None:
+        self._save_window_pos("obs_postcard", self.postcard_obs_window)
+        self.postcard_obs_window = None
+        if hasattr(self, "btn_postcard_obs"):
+            self.btn_postcard_obs.setText(" 開啟明信片 (OBS)")
+            self.btn_postcard_obs.setIcon(get_duotone_icon("play", 15, "blue"))
+            self.btn_postcard_obs.setStyleSheet(PRIMARY_BTN_STYLE)
+        if self.postcard_window and self.postcard_window.isVisible():
+            self.postcard_window.update_obs_btn_state(False)
+
+    def open_fortune_manager(self) -> None:
+        if self.fortune_window is None or not self.fortune_window.isVisible():
+            self.fortune_window = FortuneShrineDialog(self, self.fortune_engine, parent=self)
+            self.fortune_window.update_obs_btn_state(
+                bool(self.fortune_obs_window and self.fortune_obs_window.isVisible())
+            )
+            self.fortune_window.show()
+        else:
+            self.fortune_window.raise_()
+            self.fortune_window.activateWindow()
+
+    def toggle_fortune_obs(self) -> None:
+        if self.fortune_obs_window and self.fortune_obs_window.isVisible():
+            self._save_window_pos("obs_fortune", self.fortune_obs_window)
+            self.fortune_obs_window.close()
+        else:
+            self.fortune_obs_window = OBSFortuneWindow(self, self.fortune_engine)
+            self._restore_window_pos("obs_fortune", self.fortune_obs_window)
+            self.fortune_obs_window.show()
+            if hasattr(self, "btn_fortune_obs"):
+                self.btn_fortune_obs.setText(" 關閉籤詩亭")
+                self.btn_fortune_obs.setIcon(get_duotone_icon("stop", 15, "rose"))
+                self.btn_fortune_obs.setStyleSheet(STOP_BTN_STYLE)
+            if self.fortune_window and self.fortune_window.isVisible():
+                self.fortune_window.update_obs_btn_state(True)
+            self.show_toast(f"已開啟浮窗｜OBS 視窗擷取請選：{self.fortune_obs_window.windowTitle()}")
+
+    def on_fortune_obs_closed(self) -> None:
+        self._save_window_pos("obs_fortune", self.fortune_obs_window)
+        self.fortune_obs_window = None
+        if hasattr(self, "btn_fortune_obs"):
+            self.btn_fortune_obs.setText(" 開啟籤詩亭 (OBS)")
+            self.btn_fortune_obs.setIcon(get_duotone_icon("play", 15, "purple"))
+            self.btn_fortune_obs.setStyleSheet(PURPLE_BTN_STYLE)
+        if self.fortune_window and self.fortune_window.isVisible():
+            self.fortune_window.update_obs_btn_state(False)
+
     def open_bgm_manager(self) -> None:
         if self.bgm_manager_window is None or not self.bgm_manager_window.isVisible():
             self.bgm_manager_window = BgmManagerDialog(self, self.bgm_engine, parent=self)
@@ -4815,7 +5109,15 @@ class SCApp(QWidget):
         # 10~12. v1.0 新增三大 OBS 工具（情緒心電圖、共創生態瓶、共鬥魔王／競標台）同步藝廊紙卡配色與字體
         if isinstance(chk_data, dict):
             _sync_keys = ("frame_style", "bg_color", "border_color", "accent_color", "text_color", "muted_color", "font_family")
-            for _eng_attr in ("vibe_engine", "terrarium_engine", "raid_engine"):
+            for _eng_attr in (
+                "vibe_engine",
+                "terrarium_engine",
+                "raid_engine",
+                "lightstick_engine",
+                "time_capsule_engine",
+                "postcard_engine",
+                "fortune_engine",
+            ):
                 _eng = getattr(self, _eng_attr, None)
                 if _eng is not None:
                     _ecfg = _eng.cfg()
@@ -6059,6 +6361,12 @@ class SCApp(QWidget):
             self.terrarium_engine.handle_donation(_don_name, est_twd=_don_twd)
         if getattr(self, "raid_engine", None) is not None:
             self.raid_engine.handle_donation(_don_name, est_twd=_don_twd, message=_don_msg)
+        if getattr(self, "lightstick_engine", None) is not None:
+            self.lightstick_engine.handle_donation(_don_name, est_twd=_don_twd)
+        if getattr(self, "postcard_engine", None) is not None:
+            self.postcard_engine.handle_donation(_don_name, _don_msg, raw_amount_str=str(card.get("raw_amount_str", "") or ""))
+        if getattr(self, "fortune_engine", None) is not None:
+            self.fortune_engine.handle_donation(_don_name)
 
         self.is_refreshing_ui = True
         self.refresh_list_widget()
@@ -6730,6 +7038,10 @@ class SCApp(QWidget):
             ("obs_vibe", self.vibe_obs_window),
             ("obs_terrarium", self.terrarium_obs_window),
             ("obs_raid", self.raid_obs_window),
+            ("obs_lightstick", self.lightstick_obs_window),
+            ("obs_time_capsule", self.time_capsule_obs_window),
+            ("obs_postcard", self.postcard_obs_window),
+            ("obs_fortune", self.fortune_obs_window),
         ):
             if w is not None and w.isVisible():
                 self._save_window_pos(key, w)
@@ -6757,6 +7069,14 @@ class SCApp(QWidget):
             self.terrarium_obs_window,
             self.raid_window,
             self.raid_obs_window,
+            self.lightstick_window,
+            self.lightstick_obs_window,
+            self.time_capsule_window,
+            self.time_capsule_obs_window,
+            self.postcard_window,
+            self.postcard_obs_window,
+            self.fortune_window,
+            self.fortune_obs_window,
             self.bgm_manager_window,
             self.appearance_window,
         ):
