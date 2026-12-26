@@ -1937,6 +1937,7 @@ class AudienceDatabase:
         platform: str = "YouTube",
         avatar_url: str = "",
         created_at: str = "",
+        unlock_at: str = "",
     ) -> Optional[dict]:
         if not viewer_key or not message or self._closed:
             return None
@@ -1948,7 +1949,19 @@ class AudienceDatabase:
             except ValueError:
                 pass
         created_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
-        unlock_str = (now_dt + timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+        unlock_str = ""
+        if unlock_at:
+            raw_u = str(unlock_at).strip()
+            for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+                try:
+                    u_dt = datetime.strptime(raw_u, fmt)
+                    unlock_str = u_dt.strftime("%Y-%m-%d %H:%M:%S")
+                    days = max(0, (u_dt.date() - now_dt.date()).days)
+                    break
+                except ValueError:
+                    continue
+        if not unlock_str:
+            unlock_str = (now_dt + timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
         with self.lock:
             if self._closed:
                 return None
@@ -2068,6 +2081,43 @@ class AudienceDatabase:
                 out["status"] = "opened"
                 out["opened_at"] = now_str
             return out
+
+    def update_all_sealed_capsules_unlock(self, unlock_at: str) -> int:
+        """批次將所有待解封時光膠囊的解封時間改為指定日期（主播統一排程用）。"""
+        if self._closed or not unlock_at:
+            return 0
+        raw_u = str(unlock_at).strip()
+        u_dt = None
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+            try:
+                u_dt = datetime.strptime(raw_u, fmt)
+                break
+            except ValueError:
+                continue
+        if u_dt is None:
+            return 0
+        unlock_str = u_dt.strftime("%Y-%m-%d %H:%M:%S")
+        with self.lock:
+            if self._closed:
+                return 0
+            cur = self.conn.cursor()
+            cur.execute("SELECT id, created_at FROM time_capsules WHERE status = 'sealed'")
+            rows = cur.fetchall()
+            if not rows:
+                return 0
+            for r in rows:
+                c_days = 0
+                try:
+                    c_dt = datetime.strptime(str(r["created_at"])[:10], "%Y-%m-%d")
+                    c_days = max(0, (u_dt.date() - c_dt.date()).days)
+                except ValueError:
+                    c_days = 0
+                cur.execute(
+                    "UPDATE time_capsules SET unlock_at = ?, delay_days = ? WHERE id = ?",
+                    (unlock_str, c_days, int(r["id"])),
+                )
+            self.conn.commit()
+            return len(rows)
 
     def delete_time_capsule(self, capsule_id: int) -> bool:
         if self._closed or not capsule_id:

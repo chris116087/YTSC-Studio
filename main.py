@@ -2038,7 +2038,7 @@ class SCApp(QWidget):
 
         card_tc, tcv = _make_tool_card(
             "time_capsule", "calendar", "amber", "觀眾時光膠囊（火漆信封）", TEXT_PRIMARY,
-            "輸入 !膠囊 30天 內容即可封存進資料庫；到期後只要該觀眾再次進台發言，OBS 自動拆封火漆信封播報。",
+            "觀眾輸入 !膠囊 內容即可封存，由主播統一鎖定解封日期或天數；到期後觀眾再次發言即自動拆封火漆信封。",
         )
         tc_row = QHBoxLayout()
         tc_row.setSpacing(10)

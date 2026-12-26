@@ -1,17 +1,17 @@
 """
 「觀眾時光膠囊」— 跨場次記憶火漆信封 (YTSC Studio v1.1)：
-1. TimeCapsuleEngine    — 觀眾在聊天室打「!膠囊 30天 內容」即封存入 audience.db；到期後當該觀眾再次進台發言瞬間自動拆封播報
+1. TimeCapsuleEngine    — 觀眾在聊天室打「!膠囊 內容」即封存入 audience.db，解封時間完全由主播統一鎖定（固定天數或指定紀念日）；到期後當該觀眾再次進台發言瞬間自動拆封播報
 2. OBSTimeCapsuleWindow — 60 FPS 火漆封蠟信封拆封動畫 OBS 浮窗（[OBS 畫面] 觀眾時光膠囊）
-3. TimeCapsuleDialog    — 膠囊檔案室（待解封 / 已解封管理、立即提前拆封、重播、手動封存與設定）
+3. TimeCapsuleDialog    — 膠囊檔案室（待解封 / 已解封管理、統一解封日排程、立即提前拆封、重播、手動封存與設定）
 """
-from datetime import datetime
+from datetime import datetime, timedelta
 import math
 import os
 import re
 import time
 from typing import List, Optional, Tuple
 
-from PyQt5.QtCore import QObject, QPoint, QPointF, QRectF, Qt, QTimer, pyqtSignal
+from PyQt5.QtCore import QDate, QObject, QPoint, QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import (
     QColor,
     QFont,
@@ -27,6 +27,7 @@ from PyQt5.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
+    QDateEdit,
     QDialog,
     QHBoxLayout,
     QHeaderView,
@@ -74,9 +75,10 @@ WAX_SEAL_THEMES: List[Tuple[str, str, str, str]] = [
     ("plum", "乾燥玫瑰火漆", "#854a5c", "#f0d4dc"),
 ]
 
-_DAYS_TOKEN_RE = re.compile(r"^(\d+)\s*(?:天|日|d|days?)$", re.IGNORECASE)
-_WEEKS_TOKEN_RE = re.compile(r"^(\d+)\s*(?:週|周|w|weeks?)$", re.IGNORECASE)
-_MONTHS_TOKEN_RE = re.compile(r"^(\d+)\s*(?:個月|月|m|months?)$", re.IGNORECASE)
+LOCK_MODE_OPTIONS: List[Tuple[str, str]] = [
+    ("fixed_days", "統一固定天數"),
+    ("fixed_date", "統一指定日期"),
+]
 
 
 def get_time_capsule_cfg(main_app) -> dict:
@@ -86,12 +88,13 @@ def get_time_capsule_cfg(main_app) -> dict:
         else {}
     )
     cfg = prof.setdefault("time_capsule_cfg", {})
+    default_unlock_date = (datetime.now() + timedelta(days=30)).strftime("%Y-%m-%d")
     defaults = {
         "enabled": True,
         "command": "!膠囊",
+        "lock_mode": "fixed_days",
         "default_days": 7,
-        "min_days": 1,
-        "max_days": 365,
+        "unlock_date": default_unlock_date,
         "display_seconds": 9,
         "show_seal_confirm": True,
         "wax_color_key": "crimson",
@@ -117,7 +120,8 @@ def _resolve_wax_colors(key: str) -> Tuple[str, str]:
     return WAX_SEAL_THEMES[0][2], WAX_SEAL_THEMES[0][3]
 
 
-def _parse_capsule_command(raw_msg: str, cmd_prefix: str, default_days: int, min_days: int, max_days: int) -> Optional[Tuple[int, str]]:
+def _parse_capsule_command(raw_msg: str, cmd_prefix: str) -> Optional[str]:
+    """解析觀眾封存指令（時間完全由主播鎖定，不接受觀眾自訂天數）。"""
     text = str(raw_msg or "").strip()
     prefixes = [p.strip() for p in re.split(r"[,，、\s]+", str(cmd_prefix or "!膠囊")) if p.strip()]
     if not prefixes:
@@ -130,31 +134,12 @@ def _parse_capsule_command(raw_msg: str, cmd_prefix: str, default_days: int, min
             if not after or after[0].isspace() or after[0] in (":", "："):
                 matched_rest = after.lstrip(" :：")
                 break
-    if matched_rest is None or not matched_rest.strip():
+    if matched_rest is None:
         return None
-
-    parts = matched_rest.strip().split(None, 1)
-    days = int(default_days)
     body = matched_rest.strip()
-    if len(parts) == 2:
-        first_tok = parts[0].strip()
-        m_d = _DAYS_TOKEN_RE.match(first_tok)
-        m_w = _WEEKS_TOKEN_RE.match(first_tok)
-        m_m = _MONTHS_TOKEN_RE.match(first_tok)
-        if m_d:
-            days = int(m_d.group(1))
-            body = parts[1].strip()
-        elif m_w:
-            days = int(m_w.group(1)) * 7
-            body = parts[1].strip()
-        elif m_m:
-            days = int(m_m.group(1)) * 30
-            body = parts[1].strip()
-
     if not body:
         return None
-    days = max(int(min_days), min(int(max_days), days))
-    return days, body[:220]
+    return body[:220]
 
 
 class TimeCapsuleEngine(QObject):
@@ -225,25 +210,29 @@ class TimeCapsuleEngine(QObject):
                     self.play_unseal(cap)
                 self.capsules_changed.emit()
 
-        # 2. 解析是否為封存新膠囊指令（如：!膠囊 30天 給一個月後的自己...）
-        parsed = _parse_capsule_command(
+        # 2. 解析是否為封存新膠囊指令（如：!膠囊 寫給未來的話；解封時間完全由主播統一鎖定）
+        body = _parse_capsule_command(
             message,
             str(cfg.get("command", "!膠囊")),
-            int(cfg.get("default_days", 7) or 7),
-            int(cfg.get("min_days", 1) or 1),
-            int(cfg.get("max_days", 365) or 365),
         )
-        if parsed is None:
+        if body is None:
             return
-        days, body = parsed
         if db is not None and vkey:
+            lock_mode = str(cfg.get("lock_mode", "fixed_days") or "fixed_days")
+            unlock_at_arg = ""
+            days_arg = max(1, min(3650, int(cfg.get("default_days", 7) or 7)))
+            if lock_mode == "fixed_date":
+                ud = str(cfg.get("unlock_date", "") or "").strip()
+                if ud:
+                    unlock_at_arg = f"{ud[:10]} 00:00:00"
             cap = db.create_time_capsule(
                 viewer_key=vkey,
                 display_name=disp,
                 message=body,
-                delay_days=days,
+                delay_days=days_arg,
                 platform=platform,
                 avatar_url=avatar_url,
+                unlock_at=unlock_at_arg,
             )
             if cap:
                 self.capsules_changed.emit()
@@ -484,10 +473,17 @@ def render_time_capsule_overlay(
             p.setPen(QColor(mut_hex))
             p.setFont(QFont(font_family, 9))
             cmd = str(cfg.get("command", "!膠囊") or "!膠囊")
+            lock_mode = str(cfg.get("lock_mode", "fixed_days") or "fixed_days")
+            if lock_mode == "fixed_date":
+                ud_txt = str(cfg.get("unlock_date", "") or "").replace("-", ".")
+                sched_line = f"主播統一鎖定於 {ud_txt} 解封，到期後再次發言自動拆封"
+            else:
+                d_cnt = max(1, int(cfg.get("default_days", 7) or 7))
+                sched_line = f"主播統一鎖定封存 {d_cnt} 天，到期後再次發言自動拆封"
             p.drawText(
                 r.adjusted(24, 118, -24, -18),
                 Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap,
-                f"聊天室輸入「{cmd} 30天 寫給未來的話」封存記憶\n到期後再次發言即自動拆封播報",
+                f"聊天室輸入「{cmd} 寫給未來的話」封存記憶\n{sched_line}",
             )
         return
 
@@ -520,7 +516,8 @@ def render_time_capsule_overlay(
         p.drawText(box.adjusted(80, 14, -18, -46), Qt.AlignLeft | Qt.AlignVCenter, "TIME CAPSULE SEALED · 已封蠟入庫")
         p.setPen(QColor(txt_hex))
         p.setFont(QFont(font_family, 11, QFont.Bold))
-        p.drawText(box.adjusted(80, 34, -18, -24), Qt.AlignLeft | Qt.AlignVCenter, f"{disp} 封存了一封給 {days} 天後的信")
+        seal_headline = f"{disp} 封存了一封給 {days} 天後的信" if days > 0 else f"{disp} 封存了一封時光膠囊"
+        p.drawText(box.adjusted(80, 34, -18, -24), Qt.AlignLeft | Qt.AlignVCenter, seal_headline)
         p.setPen(QColor(mut_hex))
         p.setFont(QFont(font_family, 9))
         p.drawText(box.adjusted(80, 56, -18, -8), Qt.AlignLeft | Qt.AlignVCenter, f"將於 {unlock_short} 後重返直播間時自動拆封")
@@ -763,10 +760,18 @@ class _CapsulePreviewWidget(QWidget):
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
-        # 直接呈現拆封完成後的信箋預覽
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setRenderHint(QPainter.TextAntialiasing, True)
+        # 等比縮放 540x290 虛擬 OBS 畫布至預覽框，確保完整呈現信箋零裁切
+        vw, vh = 540.0, 290.0
+        sc = min(max(1, self.width()) / vw, max(1, self.height()) / vh)
+        ox = (self.width() - vw * sc) * 0.5
+        oy = (self.height() - vh * sc) * 0.5
+        p.translate(ox, oy)
+        p.scale(sc, sc)
         render_time_capsule_overlay(
             p,
-            QRectF(0, 0, self.width(), self.height()),
+            QRectF(0, 0, vw, vh),
             self._demo_ev,
             self.engine.cfg(),
             now_t=3.5,
@@ -813,7 +818,7 @@ class TimeCapsuleDialog(QDialog):
         tv.setSpacing(2)
         t_lbl = QLabel("觀眾「時光膠囊」火漆信封")
         t_lbl.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {TEXT_PRIMARY};")
-        s_lbl = QLabel("觀眾在聊天室封存給未來的話；到期後只要該觀眾再次進台講第一句話，OBS 即自動拆封火漆信封播報！")
+        s_lbl = QLabel("觀眾打指令即可封存給未來的話（解封時間完全由主播統一鎖定）；到期後只要該觀眾再次發言，OBS 自動拆封播報！")
         s_lbl.setStyleSheet(f"font-size: 12px; color: {TEXT_SUB};")
         tv.addWidget(t_lbl)
         tv.addWidget(s_lbl)
@@ -846,14 +851,44 @@ class TimeCapsuleDialog(QDialog):
         r1.addWidget(QLabel("觸發指令："))
         self.in_cmd = QLineEdit()
         self.in_cmd.setPlaceholderText("!膠囊")
+        self.in_cmd.setFixedWidth(96)
         self.in_cmd.textChanged.connect(self._save)
-        r1.addWidget(self.in_cmd, 1)
-        r1.addWidget(QLabel("預設天數："))
-        self.spn_days = QSpinBox()
-        self.spn_days.setRange(1, 365)
-        self.spn_days.valueChanged.connect(self._save)
-        r1.addWidget(self.spn_days)
+        r1.addWidget(self.in_cmd)
+        r1.addWidget(QLabel("鎖定方式："))
+        self.cmb_lock_mode = QComboBox()
+        for mk, mlabel in LOCK_MODE_OPTIONS:
+            self.cmb_lock_mode.addItem(mlabel, mk)
+        self.cmb_lock_mode.currentIndexChanged.connect(self._on_lock_mode_changed)
+        r1.addWidget(self.cmb_lock_mode, 1)
         cv.addLayout(r1)
+
+        r1b = QHBoxLayout()
+        r1b.setSpacing(8)
+        self.lbl_lock_val = QLabel("統一封存天數：")
+        r1b.addWidget(self.lbl_lock_val)
+        self.spn_days = QSpinBox()
+        self.spn_days.setRange(1, 3650)
+        self.spn_days.setSuffix(" 天")
+        self.spn_days.setFixedWidth(98)
+        self.spn_days.valueChanged.connect(self._save)
+        r1b.addWidget(self.spn_days)
+
+        self.dt_unlock = QDateEdit()
+        self.dt_unlock.setCalendarPopup(True)
+        self.dt_unlock.setDisplayFormat("yyyy-MM-dd")
+        self.dt_unlock.setFixedWidth(130)
+        self.dt_unlock.dateChanged.connect(self._save)
+        r1b.addWidget(self.dt_unlock)
+
+        self.btn_apply_sealed = QPushButton(" 套用到待解封")
+        self.btn_apply_sealed.setIcon(get_duotone_icon("check", 13, "amber"))
+        self.btn_apply_sealed.setFixedHeight(28)
+        self.btn_apply_sealed.setCursor(Qt.PointingHandCursor)
+        self.btn_apply_sealed.setToolTip("將檔案室中所有尚未拆封的膠囊，一併改成這個統一解封日期")
+        self.btn_apply_sealed.clicked.connect(self._on_apply_date_to_sealed)
+        r1b.addWidget(self.btn_apply_sealed)
+        r1b.addStretch()
+        cv.addLayout(r1b)
 
         r2 = QHBoxLayout()
         r2.addWidget(QLabel("顯示秒數："))
@@ -995,11 +1030,44 @@ class TimeCapsuleDialog(QDialog):
             self.main_app.toggle_time_capsule_obs()
         self.engine.play_demo_seal_confirm()
 
+    def _sync_lock_mode_widgets(self) -> None:
+        is_date = str(self.cmb_lock_mode.currentData() or "fixed_days") == "fixed_date"
+        self.lbl_lock_val.setText("統一解封日期：" if is_date else "統一封存天數：")
+        self.spn_days.setVisible(not is_date)
+        self.dt_unlock.setVisible(is_date)
+        self.btn_apply_sealed.setVisible(is_date)
+
+    def _on_lock_mode_changed(self, *_args) -> None:
+        self._sync_lock_mode_widgets()
+        self._save()
+
+    def _on_apply_date_to_sealed(self) -> None:
+        db = self.engine._db()
+        if db is None:
+            return
+        ud = self.dt_unlock.date().toString("yyyy-MM-dd")
+        cnt = db.update_all_sealed_capsules_unlock(f"{ud} 00:00:00")
+        self.refresh_table()
+        if self.main_app and hasattr(self.main_app, "show_toast"):
+            if cnt > 0:
+                self.main_app.show_toast(f"已將 {cnt} 封待解封膠囊統一改為 {ud} 解封")
+            else:
+                self.main_app.show_toast("目前沒有待解封的膠囊需要更新")
+
     def _load_cfg(self) -> None:
         cfg = self.engine.cfg()
         self.chk_enabled.setChecked(bool(cfg.get("enabled", True)))
         self.in_cmd.setText(str(cfg.get("command", "!膠囊")))
-        self.spn_days.setValue(int(cfg.get("default_days", 7) or 7))
+        lm = str(cfg.get("lock_mode", "fixed_days") or "fixed_days")
+        mi = self.cmb_lock_mode.findData(lm)
+        self.cmb_lock_mode.setCurrentIndex(mi if mi >= 0 else 0)
+        self.spn_days.setValue(max(1, min(3650, int(cfg.get("default_days", 7) or 7))))
+        ud_str = str(cfg.get("unlock_date", "") or "")
+        qd = QDate.fromString(ud_str[:10], "yyyy-MM-dd")
+        if not qd.isValid():
+            qd = QDate.currentDate().addDays(30)
+        self.dt_unlock.setDate(qd)
+        self._sync_lock_mode_widgets()
         self.spn_disp.setValue(int(cfg.get("display_seconds", 9) or 9))
         wi = self.cmb_wax.findData(str(cfg.get("wax_color_key", "crimson")))
         if wi >= 0:
@@ -1015,7 +1083,9 @@ class TimeCapsuleDialog(QDialog):
         cfg = self.engine.cfg()
         cfg["enabled"] = self.chk_enabled.isChecked()
         cfg["command"] = self.in_cmd.text().strip() or "!膠囊"
+        cfg["lock_mode"] = str(self.cmb_lock_mode.currentData() or "fixed_days")
         cfg["default_days"] = int(self.spn_days.value())
+        cfg["unlock_date"] = self.dt_unlock.date().toString("yyyy-MM-dd")
         cfg["display_seconds"] = int(self.spn_disp.value())
         cfg["wax_color_key"] = str(self.cmb_wax.currentData() or "crimson")
         cfg["frame_style"] = str(self.cmb_frame.currentData() or "ed_gallery")
