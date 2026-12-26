@@ -77,13 +77,23 @@ _BOTANICAL_PALETTE = [
 ]
 
 SPRITE_MOTION_OPTIONS: List[Tuple[str, str]] = [
-    ("default", "預設搖擺"),
-    ("walk", "地面左右走動"),
-    ("hop", "地面蹦跳跑動"),
-    ("run", "地面快跑衝刺"),
-    ("float", "空中飄浮漫遊"),
-    ("still", "原地靜止"),
+    ("default", "預設（自動依槽位）"),
+    ("sway_ground", "地面・植物微風搖擺"),
+    ("breathe_ground", "地面・原地打盹呼吸"),
+    ("bounce_spot", "地面・原地開心連跳"),
+    ("stroll_pause", "地面・散步偶爾張望"),
+    ("walk", "地面・左右走動"),
+    ("hop", "地面・蹦跳跑動"),
+    ("run", "地面・快跑衝刺"),
+    ("hover_air", "空中・定點懸停"),
+    ("glide_air", "空中・悠閒盤旋滑翔"),
+    ("float", "空中・飄浮漫遊"),
+    ("hang_top", "頂部・絲線垂掛輕晃"),
+    ("drift_fall", "空中・花瓣飄落循環"),
+    ("still", "原地靜止（依高度）"),
 ]
+
+_VALID_SPRITE_MOTIONS = frozenset(code for code, _ in SPRITE_MOTION_OPTIONS)
 
 
 def get_terrarium_cfg(main_app) -> dict:
@@ -119,6 +129,10 @@ def get_terrarium_cfg(main_app) -> dict:
         "custom_flower_motion": "default",
         "custom_lantern_motion": "default",
         "custom_crane_motion": "default",
+        "custom_sprout_height": 0,
+        "custom_flower_height": 0,
+        "custom_lantern_height": 0,
+        "custom_crane_height": 0,
         "custom_bg_path": "",
         "obs_width": 720,
         "obs_height": 340,
@@ -313,15 +327,17 @@ def _pick_custom_sprite(sp: dict, custom_assets: Optional[dict]) -> Optional[QPi
     return _load_terrarium_pixmap(valid[idx])
 
 
-def _get_slot_scale_and_motion(kind: str, custom_assets: Optional[dict]) -> Tuple[float, str]:
+def _get_slot_scale_motion_height(kind: str, custom_assets: Optional[dict]) -> Tuple[float, str, int]:
     if not isinstance(custom_assets, dict):
-        return 1.4, "default"
+        return 1.4, "default", 0
     global_sc = max(0.5, min(2.5, float(custom_assets.get("custom_sprite_scale", 140) or 140) / 100.0))
     slot_sc = max(0.4, min(3.0, float(custom_assets.get(f"custom_{kind}_scale", 100) or 100) / 100.0))
     motion = str(custom_assets.get(f"custom_{kind}_motion", "default") or "default").strip()
-    if motion not in ("default", "walk", "hop", "run", "float", "still"):
+    if motion not in _VALID_SPRITE_MOTIONS:
         motion = "default"
-    return max(0.35, min(4.0, global_sc * slot_sc)), motion
+    raw_h = int(custom_assets.get(f"custom_{kind}_height", 0) or 0)
+    height_pct = 0 if raw_h <= 0 else max(10, min(100, raw_h))
+    return max(0.35, min(4.0, global_sc * slot_sc)), motion, height_pct
 
 
 def _step_specimen_motion(sp: dict, motion: str, now: float, is_exhibition: bool) -> Tuple[float, float, bool]:
@@ -339,7 +355,7 @@ def _step_specimen_motion(sp: dict, motion: str, now: float, is_exhibition: bool
     if "last_step_mono" not in sp:
         sp["last_step_mono"] = now
 
-    if is_exhibition or motion in ("default", "still"):
+    if is_exhibition or motion in ("default", "still", "sway_ground", "breathe_ground", "bounce_spot", "hover_air", "hang_top", "drift_fall"):
         sp["last_step_mono"] = now
         return float(sp.get("rx", 0.5)), float(sp.get("walk_dir", 1.0)), False
 
@@ -349,29 +365,48 @@ def _step_specimen_motion(sp: dict, motion: str, now: float, is_exhibition: bool
     if now < float(sp.get("pause_until", 0.0)):
         return float(sp["rx"]), float(sp["walk_dir"]), True
 
-    # 偶爾自然停頓一下並隨機決定是否轉頭（讓小人物看起來更有生命力）
-    if motion in ("walk", "hop", "float") and now >= float(sp.get("next_idle_mono", now + 4.0)):
-        sp["pause_until"] = now + random.uniform(0.45, 1.35)
-        sp["next_idle_mono"] = now + random.uniform(3.2, 7.5)
-        if random.random() < 0.45:
-            sp["walk_dir"] = -float(sp["walk_dir"])
+    # 偶爾自然停頓一下並隨機決定是否轉頭（stroll_pause 停頓張望更頻繁自然）
+    if motion in ("walk", "stroll_pause", "hop", "float") and now >= float(sp.get("next_idle_mono", now + 4.0)):
+        if motion == "stroll_pause":
+            sp["pause_until"] = now + random.uniform(1.1, 2.5)
+            sp["next_idle_mono"] = now + random.uniform(2.2, 4.6)
+            if random.random() < 0.55:
+                sp["walk_dir"] = -float(sp["walk_dir"])
+        else:
+            sp["pause_until"] = now + random.uniform(0.45, 1.35)
+            sp["next_idle_mono"] = now + random.uniform(3.2, 7.5)
+            if random.random() < 0.45:
+                sp["walk_dir"] = -float(sp["walk_dir"])
         return float(sp["rx"]), float(sp["walk_dir"]), True
 
-    speed_mult = {"walk": 1.0, "hop": 1.38, "run": 2.35, "float": 0.78}.get(motion, 1.0)
+    speed_mult = {
+        "walk": 1.0,
+        "stroll_pause": 0.72,
+        "hop": 1.38,
+        "run": 2.35,
+        "float": 0.78,
+        "glide_air": 1.15,
+    }.get(motion, 1.0)
     v = float(sp["walk_speed"]) * speed_mult
     new_rx = float(sp["rx"]) + float(sp["walk_dir"]) * v * dt
 
     if new_rx <= 0.06:
         new_rx = 0.06
         sp["walk_dir"] = 1.0
-        sp["pause_until"] = now + (0.18 if motion == "run" else random.uniform(0.28, 0.65))
+        sp["pause_until"] = now + (0.18 if motion in ("run", "glide_air") else random.uniform(0.28, 0.65))
     elif new_rx >= 0.94:
         new_rx = 0.94
         sp["walk_dir"] = -1.0
-        sp["pause_until"] = now + (0.18 if motion == "run" else random.uniform(0.28, 0.65))
+        sp["pause_until"] = now + (0.18 if motion in ("run", "glide_air") else random.uniform(0.28, 0.65))
 
     sp["rx"] = new_rx
     return new_rx, float(sp["walk_dir"]), False
+
+
+def _specimen_height_jitter(sp: dict) -> float:
+    """為同一槽位多隻貼圖產生穩定且自然的 [-1.0, +1.0] 微錯落係數，避免排成死板水平直線。"""
+    seed = abs(hash(f"{sp.get('viewer', '')}|{sp.get('sprite_idx', 0)}|{round(float(sp.get('phase', 0.0)), 3)}"))
+    return ((seed % 201) / 100.0) - 1.0
 
 
 def _draw_custom_sprite_with_motion(
@@ -387,8 +422,10 @@ def _draw_custom_sprite_with_motion(
     motion: str,
     is_dark: bool,
     is_exhibition: bool,
+    height_pct: int = 0,
+    bd_col: Optional[QColor] = None,
 ) -> None:
-    """依指定活動方式（地面走動／蹦跳／快跑／空中飄浮／原地靜止／預設搖擺）繪製自訂透明貼圖。"""
+    """依指定活動方式（14 種地面／空中／垂掛／飄落動作）與高度％繪製自訂透明貼圖。"""
     w, h = rect.width(), rect.height()
     kind = str(sp.get("kind") or "sprout")
     aspect = float(custom_pix.width()) / max(1.0, float(custom_pix.height()))
@@ -396,42 +433,68 @@ def _draw_custom_sprite_with_motion(
     draw_h = min(h * 0.82, max(16.0 * sc, base_h_unit * total_scale) * max(0.35, ease))
     draw_w = min(draw_h * aspect, draw_h * 2.1)
 
-    rx, facing, is_paused = _step_specimen_motion(sp, motion, now, is_exhibition)
+    # 解析「預設（自動依槽位）」對應行為
+    eff_motion = motion
+    if eff_motion == "default":
+        if kind == "lantern":
+            eff_motion = "hang_top"
+        elif kind == "crane":
+            eff_motion = "hover_air"
+        else:
+            eff_motion = "sway_ground"
+
+    rx, facing, is_paused = _step_specimen_motion(sp, eff_motion, now, is_exhibition)
     x = rect.left() + w * rx
     phase = float(sp.get("phase", 0.0))
     spd = float(sp.get("speed", 1.4))
+    jitter = _specimen_height_jitter(sp)
 
-    # 1. 地面活動模式：walk / hop / run / still(地面角色)
-    if motion in ("walk", "hop", "run"):
-        step_t = now * (8.5 if motion == "walk" else (6.4 if motion == "hop" else 14.5)) + phase
+    # 地面基準 Y（height_pct == 0 時貼原土層；> 0 時對齊使用者指定百分比高度，方便貼合自訂背景草地／桌面）
+    ground_y = soil_y if height_pct <= 0 else (rect.top() + h * (height_pct / 100.0))
+
+    # 空中基準 Y（height_pct == 0 時採自然中上空 25%~55% 錯落；> 0 時以指定高度為中心 ±7% 錯落）
+    if height_pct <= 0:
+        air_ratio = max(0.16, min(0.64, 0.38 + jitter * 0.14))
+        hang_ratio = max(0.16, min(0.52, 0.32 + jitter * 0.12))
+    else:
+        base_r = height_pct / 100.0
+        air_ratio = max(0.10, min(0.92, base_r + jitter * 0.065))
+        hang_ratio = max(0.12, min(0.86, base_r + jitter * 0.055))
+
+    # -------------------------------------------------
+    # A. 地面移動系：walk / stroll_pause / hop / run
+    # -------------------------------------------------
+    if eff_motion in ("walk", "stroll_pause", "hop", "run"):
+        step_rate = {"walk": 8.5, "stroll_pause": 6.4, "hop": 6.4, "run": 14.5}[eff_motion]
+        step_t = now * step_rate + phase
         bounce_y = 0.0
         tilt_deg = 0.0
         sx, sy = 1.0, 1.0
         if is_paused:
-            # 停下來時輕微呼吸伸縮
-            breath = math.sin(now * 3.2 + phase) * 0.025
+            breath = math.sin(now * 3.0 + phase) * 0.028
             sx, sy = 1.0 + breath, 1.0 - breath
-        elif motion == "walk":
-            bounce_y = abs(math.sin(step_t)) * (3.8 * sc)
-            tilt_deg = math.sin(step_t) * 5.8
-        elif motion == "hop":
+            if eff_motion == "stroll_pause":
+                # 停下來好奇輕輕歪頭張望
+                tilt_deg = math.sin(now * 2.2 + phase) * 6.5
+        elif eff_motion in ("walk", "stroll_pause"):
+            bounce_y = abs(math.sin(step_t)) * (3.6 * sc)
+            tilt_deg = math.sin(step_t) * (4.8 if eff_motion == "stroll_pause" else 5.8)
+        elif eff_motion == "hop":
             s_val = abs(math.sin(step_t))
             bounce_y = (s_val ** 0.85) * (17.0 * sc)
             tilt_deg = math.cos(step_t) * 6.5
-            # 落地微壓扁、起跳微拉長
             squash = (0.5 - s_val) * 0.10
             sx, sy = 1.0 + squash, 1.0 - squash
-        elif motion == "run":
+        elif eff_motion == "run":
             bounce_y = abs(math.sin(step_t)) * (6.2 * sc)
             tilt_deg = 8.5 + math.sin(step_t) * 5.0
-            # 身後輕柔小塵土泡泡
             p.save()
             p.setPen(Qt.NoPen)
             dust_c = QColor(235, 232, 224, 90) if is_dark else QColor(125, 132, 122, 72)
             for di in range(2):
                 d_prog = ((now * 4.5 + phase + di * 0.48) % 1.0)
                 dx = x - facing * (draw_w * 0.34 + d_prog * 14.0 * sc)
-                dy = soil_y - (2.0 + d_prog * 7.0) * sc
+                dy = ground_y - (2.0 + d_prog * 7.0) * sc
                 dr = max(1.4, (4.0 - d_prog * 2.6) * sc)
                 dc = QColor(dust_c)
                 dc.setAlpha(int(dust_c.alpha() * (1.0 - d_prog)))
@@ -439,93 +502,189 @@ def _draw_custom_sprite_with_motion(
                 p.drawEllipse(QPointF(dx, dy), dr, dr)
             p.restore()
 
-        # 柔和落地陰影（跳高時陰影自然縮小變淡）
         sh_scale = max(0.45, 1.0 - bounce_y / max(18.0, 28.0 * sc))
         sh_c = QColor(0, 0, 0, int((52 if is_dark else 36) * sh_scale))
         p.save()
         p.setPen(Qt.NoPen)
         p.setBrush(sh_c)
-        p.drawEllipse(QPointF(x, soil_y + 1.5 * sc), draw_w * 0.34 * sh_scale, max(2.0, 3.2 * sc * sh_scale))
+        p.drawEllipse(QPointF(x, ground_y + 1.5 * sc), draw_w * 0.34 * sh_scale, max(2.0, 3.2 * sc * sh_scale))
         p.restore()
 
         p.save()
-        p.translate(x, soil_y + 2.0 * sc - bounce_y)
+        p.translate(x, ground_y + 2.0 * sc - bounce_y)
         if facing < 0:
             p.scale(-1.0, 1.0)
         p.rotate(tilt_deg)
         p.scale(sx, sy)
         p.setOpacity(min(1.0, ease * 1.15))
-        p.drawPixmap(
-            QRectF(-draw_w * 0.5, -draw_h, draw_w, draw_h),
-            custom_pix,
-            QRectF(0, 0, custom_pix.width(), custom_pix.height()),
-        )
+        p.drawPixmap(QRectF(-draw_w * 0.5, -draw_h, draw_w, draw_h), custom_pix, QRectF(0, 0, custom_pix.width(), custom_pix.height()))
         p.restore()
         return
 
-    # 2. 空中飄浮漫遊模式：float
-    if motion == "float":
-        fy_ratio = float(sp.get("float_y", sp.get("ry", 0.38)))
-        if fy_ratio > 0.68:
-            fy_ratio = 0.28 + (abs(hash(str(sp.get("viewer", "")) + str(sp.get("sprite_idx", 0)))) % 32) / 100.0
-            sp["float_y"] = fy_ratio
-        y_base = rect.top() + h * fy_ratio
-        y = y_base + math.sin(now * (spd * 1.35) + phase) * (7.5 * sc)
-        tilt_deg = 4.5 * (0.3 if is_paused else 1.0) + math.sin(now * spd + phase) * 3.5
+    # -------------------------------------------------
+    # B. 地面原地系：breathe_ground / bounce_spot / sway_ground
+    # -------------------------------------------------
+    if eff_motion == "breathe_ground":
+        breath = math.sin(now * 2.1 + phase) * 0.048
+        sx, sy = 1.0 + breath * 0.85, 1.0 - breath
+        p.save()
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 42 if is_dark else 26))
+        p.drawEllipse(QPointF(x, ground_y + 1.5 * sc), draw_w * 0.36 * sx, max(2.0, 3.2 * sc))
+        p.translate(x, ground_y + 2.0 * sc)
+        p.scale(sx, sy)
+        p.setOpacity(min(1.0, ease * 1.15))
+        p.drawPixmap(QRectF(-draw_w * 0.5, -draw_h, draw_w, draw_h), custom_pix, QRectF(0, 0, custom_pix.width(), custom_pix.height()))
+        p.restore()
+        return
 
+    if eff_motion == "bounce_spot":
+        # 每 3.6 秒開心地原地連跳兩下
+        cyc = (now + phase * 1.1) % 3.6
+        bounce_y = 0.0
+        sx, sy = 1.0, 1.0
+        tilt_deg = 0.0
+        if cyc < 0.95:
+            hop_u = (cyc / 0.475) % 1.0
+            s_val = math.sin(hop_u * math.pi)
+            bounce_y = (s_val ** 0.85) * (15.0 * sc)
+            squash = (0.45 - s_val) * 0.12
+            sx, sy = 1.0 + squash, 1.0 - squash
+            tilt_deg = (1.0 if cyc < 0.475 else -1.0) * s_val * 5.0
+        else:
+            b = math.sin(now * 2.8 + phase) * 0.02
+            sx, sy = 1.0 + b, 1.0 - b
+        sh_scale = max(0.5, 1.0 - bounce_y / max(18.0, 26.0 * sc))
+        p.save()
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, int((46 if is_dark else 30) * sh_scale)))
+        p.drawEllipse(QPointF(x, ground_y + 1.5 * sc), draw_w * 0.33 * sh_scale, max(2.0, 3.0 * sc * sh_scale))
+        p.translate(x, ground_y + 2.0 * sc - bounce_y)
+        p.rotate(tilt_deg)
+        p.scale(sx, sy)
+        p.setOpacity(min(1.0, ease * 1.15))
+        p.drawPixmap(QRectF(-draw_w * 0.5, -draw_h, draw_w, draw_h), custom_pix, QRectF(0, 0, custom_pix.width(), custom_pix.height()))
+        p.restore()
+        return
+
+    # -------------------------------------------------
+    # C. 空中系：hover_air / glide_air / float
+    # -------------------------------------------------
+    if eff_motion == "hover_air":
+        y = rect.top() + h * air_ratio + math.sin(now * (spd * 1.15) + phase) * (6.0 * sc)
+        x_drift = math.cos(now * (spd * 0.65) + phase) * (4.5 * sc)
+        tilt_deg = math.sin(now * (spd * 0.9) + phase) * 4.5
+        p.save()
+        p.translate(x + x_drift, y)
+        p.rotate(tilt_deg)
+        p.setOpacity(min(1.0, ease * 1.15))
+        p.drawPixmap(QRectF(-draw_w * 0.5, -draw_h * 0.5, draw_w, draw_h), custom_pix, QRectF(0, 0, custom_pix.width(), custom_pix.height()))
+        p.restore()
+        return
+
+    if eff_motion == "glide_air":
+        # 優美的空中大波浪盤旋滑翔（自動朝飛行方向翻轉＋微微傾翼）
+        y = rect.top() + h * air_ratio + math.sin(now * (spd * 1.25) + phase) * (14.0 * sc)
+        vy_cos = math.cos(now * (spd * 1.25) + phase)
+        bank_deg = vy_cos * 9.0
+        p.save()
+        p.translate(x, y)
+        if facing < 0:
+            p.scale(-1.0, 1.0)
+        p.rotate(bank_deg)
+        p.setOpacity(min(1.0, ease * 1.15))
+        p.drawPixmap(QRectF(-draw_w * 0.5, -draw_h * 0.5, draw_w, draw_h), custom_pix, QRectF(0, 0, custom_pix.width(), custom_pix.height()))
+        p.restore()
+        return
+
+    if eff_motion == "float":
+        y = rect.top() + h * air_ratio + math.sin(now * (spd * 1.35) + phase) * (7.5 * sc)
+        tilt_deg = 4.5 * (0.3 if is_paused else 1.0) + math.sin(now * spd + phase) * 3.5
         p.save()
         p.translate(x, y)
         if facing < 0:
             p.scale(-1.0, 1.0)
         p.rotate(tilt_deg)
         p.setOpacity(min(1.0, ease * 1.15))
-        p.drawPixmap(
-            QRectF(-draw_w * 0.5, -draw_h * 0.5, draw_w, draw_h),
-            custom_pix,
-            QRectF(0, 0, custom_pix.width(), custom_pix.height()),
-        )
+        p.drawPixmap(QRectF(-draw_w * 0.5, -draw_h * 0.5, draw_w, draw_h), custom_pix, QRectF(0, 0, custom_pix.width(), custom_pix.height()))
         p.restore()
         return
 
-    # 3. 原地靜止模式：still
-    if motion == "still":
-        if kind in ("lantern", "crane"):
-            y = rect.top() + h * float(sp.get("ry", 0.36))
+    # -------------------------------------------------
+    # D. 頂部絲線垂掛輕晃：hang_top（像星燈／晴天娃娃／風鈴吊飾）
+    # -------------------------------------------------
+    if eff_motion == "hang_top":
+        anchor_y = rect.top()
+        line_len = max(18.0 * sc, h * hang_ratio) * ease
+        swing_rad = math.sin(now * (spd * 0.95) + phase) * 0.085
+        end_x = x + math.sin(swing_rad) * line_len
+        end_y = anchor_y + math.cos(swing_rad) * line_len
+
+        thread_c = QColor(bd_col) if bd_col is not None else QColor("#9a958b")
+        thread_c.setAlpha(155)
+        p.save()
+        p.setPen(QPen(thread_c, max(0.85, 0.9 * sc)))
+        p.drawLine(QPointF(x, anchor_y), QPointF(end_x, end_y))
+
+        p.translate(end_x, end_y)
+        p.rotate(-math.degrees(swing_rad) * 1.15)
+        p.setOpacity(min(1.0, ease * 1.15))
+        p.drawPixmap(QRectF(-draw_w * 0.5, -draw_h * 0.12, draw_w, draw_h), custom_pix, QRectF(0, 0, custom_pix.width(), custom_pix.height()))
+        p.restore()
+        return
+
+    # -------------------------------------------------
+    # E. 花瓣／雪花緩慢飄落循環：drift_fall
+    # -------------------------------------------------
+    if eff_motion == "drift_fall":
+        fall_dur = 6.5 + (abs(hash(str(sp.get("viewer", "")))) % 35) / 10.0
+        u = ((now / fall_dur) + (phase / math.tau)) % 1.0
+        start_y = rect.top() - draw_h * 0.35
+        end_y = ground_y - draw_h * 0.25
+        y = start_y + (end_y - start_y) * u
+        x_sway = math.sin(u * math.tau * 2.0 + phase) * (20.0 * sc)
+        tilt_deg = math.cos(u * math.tau * 2.0 + phase) * 18.0
+        fade = min(1.0, u / 0.12) * min(1.0, (1.0 - u) / 0.16)
+        p.save()
+        p.translate(x + x_sway, y)
+        p.rotate(tilt_deg)
+        p.setOpacity(min(1.0, ease * fade))
+        p.drawPixmap(QRectF(-draw_w * 0.5, -draw_h * 0.5, draw_w, draw_h), custom_pix, QRectF(0, 0, custom_pix.width(), custom_pix.height()))
+        p.restore()
+        return
+
+    # -------------------------------------------------
+    # F. 原地靜止模式：still（高度為自動時依槽位決定地面／空中，有設高度％則精準停在該高度）
+    # -------------------------------------------------
+    if eff_motion == "still":
+        is_aerial_still = (height_pct > 0 and height_pct < 92) or (height_pct <= 0 and kind in ("lantern", "crane"))
+        if is_aerial_still:
+            y = rect.top() + h * air_ratio
             p.save()
             p.translate(x, y)
             p.setOpacity(min(1.0, ease * 1.15))
-            p.drawPixmap(
-                QRectF(-draw_w * 0.5, -draw_h * 0.5, draw_w, draw_h),
-                custom_pix,
-                QRectF(0, 0, custom_pix.width(), custom_pix.height()),
-            )
+            p.drawPixmap(QRectF(-draw_w * 0.5, -draw_h * 0.5, draw_w, draw_h), custom_pix, QRectF(0, 0, custom_pix.width(), custom_pix.height()))
             p.restore()
         else:
             p.save()
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(0, 0, 0, 44 if is_dark else 28))
-            p.drawEllipse(QPointF(x, soil_y + 1.5 * sc), draw_w * 0.32, max(2.0, 3.0 * sc))
-            p.translate(x, soil_y + 2.0 * sc)
+            p.drawEllipse(QPointF(x, ground_y + 1.5 * sc), draw_w * 0.32, max(2.0, 3.0 * sc))
+            p.translate(x, ground_y + 2.0 * sc)
             p.setOpacity(min(1.0, ease * 1.15))
-            p.drawPixmap(
-                QRectF(-draw_w * 0.5, -draw_h, draw_w, draw_h),
-                custom_pix,
-                QRectF(0, 0, custom_pix.width(), custom_pix.height()),
-            )
+            p.drawPixmap(QRectF(-draw_w * 0.5, -draw_h, draw_w, draw_h), custom_pix, QRectF(0, 0, custom_pix.width(), custom_pix.height()))
             p.restore()
         return
 
-    # 4. 預設搖擺（地面植物微風輕擺）
-    sway_deg = math.sin(now * spd + phase) * 4.5 + float(sp.get("lean", 0.0)) * 18.0
+    # -------------------------------------------------
+    # G. 地面植物微風搖擺：sway_ground
+    # -------------------------------------------------
+    sway_deg = math.sin(now * spd + phase) * 5.2 + float(sp.get("lean", 0.0)) * 16.0
     p.save()
-    p.translate(x, soil_y + 2.0 * sc)
+    p.translate(x, ground_y + 2.0 * sc)
     p.rotate(sway_deg)
     p.setOpacity(min(1.0, ease * 1.15))
-    p.drawPixmap(
-        QRectF(-draw_w * 0.5, -draw_h, draw_w, draw_h),
-        custom_pix,
-        QRectF(0, 0, custom_pix.width(), custom_pix.height()),
-    )
+    p.drawPixmap(QRectF(-draw_w * 0.5, -draw_h, draw_w, draw_h), custom_pix, QRectF(0, 0, custom_pix.width(), custom_pix.height()))
     p.restore()
 
 
@@ -681,12 +840,25 @@ def _draw_terrarium_scene(
         kind = sp["kind"]
         col = QColor(sp["color"])
         custom_pix = _pick_custom_sprite(sp, custom_assets)
-        slot_total_scale, slot_motion = _get_slot_scale_and_motion(kind, custom_assets)
+        slot_total_scale, slot_motion, slot_height = _get_slot_scale_motion_height(kind, custom_assets)
 
-        # 若該類別已自訂貼圖且設定了專屬活動方式（非預設），由統一動態引擎接管（例如把星燈／紙鶴也設成地面跑跳小人，或把花朵設成空中飄浮）
-        if custom_pix is not None and custom_pix.height() > 0 and slot_motion != "default":
+        # 只要該類別有自訂貼圖，統一由動態＋高度引擎繪製（含預設槽位行為、自訂高度％與 14 種動作）
+        if custom_pix is not None and custom_pix.height() > 0:
             _draw_custom_sprite_with_motion(
-                p, rect, soil_y, sc, sp, custom_pix, now, ease, slot_total_scale, slot_motion, is_dark, is_exhibition
+                p,
+                rect,
+                soil_y,
+                sc,
+                sp,
+                custom_pix,
+                now,
+                ease,
+                slot_total_scale,
+                slot_motion,
+                is_dark,
+                is_exhibition,
+                height_pct=slot_height,
+                bd_col=bd_col,
             )
             continue
 
@@ -696,12 +868,6 @@ def _draw_terrarium_scene(
             if is_exhibition:
                 base_ratio = min(0.56, base_ratio * 1.12)
             h_px = h * base_ratio * ease
-
-            if custom_pix is not None and custom_pix.height() > 0:
-                _draw_custom_sprite_with_motion(
-                    p, rect, soil_y, sc, sp, custom_pix, now, ease, slot_total_scale, "default", is_dark, is_exhibition
-                )
-                continue
 
             top_x = x + h_px * sp["lean"] + sway
             top_y = soil_y - h_px
@@ -1175,8 +1341,8 @@ class TerrariumManagerDialog(QDialog):
         self.setWindowTitle("[設定] 觀眾共創生態瓶與紀念畫作")
         if os.path.exists(ICON_FILE):
             self.setWindowIcon(QIcon(ICON_FILE))
-        self.resize(860, 700)
-        self.setMinimumSize(780, 600)
+        self.resize(920, 720)
+        self.setMinimumSize(840, 620)
         self.setProperty("_ytsc_dark_qss", MAIN_STYLESHEET)
         self.setStyleSheet(remap_stylesheet_for_theme(MAIN_STYLESHEET))
 
@@ -1293,12 +1459,13 @@ class TerrariumManagerDialog(QDialog):
         av.setContentsMargins(14, 12, 14, 12)
         av.setSpacing(7)
 
-        lbl_a = QLabel("自訂貼圖素材、獨立大小與活動方式（可讓小人物在草地左右走動、蹦跳、快跑或空中飄浮）")
-        lbl_a.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {TEXT_PRIMARY};")
+        lbl_a = QLabel("自訂貼圖素材、動作、高度與大小（14 種地面／空中／垂掛／飄落動作；高度：自動＝依動作，10% 頂端 ↔ 100% 地面）")
+        lbl_a.setStyleSheet(f"font-size: 12px; font-weight: bold; color: {TEXT_PRIMARY};")
         av.addWidget(lbl_a)
 
         self._asset_labels = {}
         self._slot_motion_combos = {}
+        self._slot_height_spins = {}
         self._slot_scale_spins = {}
         for cfg_key, slot_kind, title_txt, is_multi in (
             ("custom_sprout_paths", "sprout", "簽到嫩芽：", True),
@@ -1310,7 +1477,7 @@ class TerrariumManagerDialog(QDialog):
             ar = QHBoxLayout()
             ar.setSpacing(6)
             lt_a = QLabel(title_txt)
-            lt_a.setFixedWidth(82)
+            lt_a.setFixedWidth(78)
             lt_a.setStyleSheet(f"font-size: 12px; color: {TEXT_PRIMARY};")
             lbl_val = QLabel("內建向量手繪" if is_multi else "內建水彩天空")
             lbl_val.setStyleSheet(f"font-size: 12px; color: {TEXT_MUTED};")
@@ -1322,7 +1489,7 @@ class TerrariumManagerDialog(QDialog):
             if is_multi and slot_kind:
                 cmb_m = QComboBox()
                 cmb_m.setFixedHeight(28)
-                cmb_m.setFixedWidth(122)
+                cmb_m.setFixedWidth(166)
                 cmb_m.setToolTip("滑鼠停在選項上即可即時觀看 60 FPS 貼圖活動預覽")
                 for m_code, m_lbl in SPRITE_MOTION_OPTIONS:
                     cmb_m.addItem(m_lbl, m_code)
@@ -1331,11 +1498,23 @@ class TerrariumManagerDialog(QDialog):
                 self._slot_motion_combos[slot_kind] = cmb_m
                 ar.addWidget(cmb_m)
 
+                sp_h = QSpinBox()
+                sp_h.setRange(0, 100)
+                sp_h.setSingleStep(5)
+                sp_h.setSpecialValueText("高: 自動")
+                sp_h.setPrefix("高: ")
+                sp_h.setSuffix("%")
+                sp_h.setFixedSize(98, 28)
+                sp_h.setToolTip("貼圖垂直高度：自動＝依動作自動配置；10%＝靠近頂端，100%＝底部地面（同槽多隻自動帶自然微錯落）")
+                sp_h.valueChanged.connect(self._on_cfg_changed)
+                self._slot_height_spins[slot_kind] = sp_h
+                ar.addWidget(sp_h)
+
                 sp_s = QSpinBox()
                 sp_s.setRange(40, 300)
                 sp_s.setSingleStep(10)
-                sp_s.setSuffix(" %")
-                sp_s.setFixedSize(76, 28)
+                sp_s.setSuffix("%")
+                sp_s.setFixedSize(68, 28)
                 sp_s.setToolTip("單獨調整此類別自訂貼圖的大小倍率")
                 sp_s.valueChanged.connect(self._on_cfg_changed)
                 self._slot_scale_spins[slot_kind] = sp_s
@@ -1487,10 +1666,15 @@ class TerrariumManagerDialog(QDialog):
             now = time.monotonic()
             if last_motion_holder["m"] != m_code:
                 last_motion_holder["m"] = m_code
-                demo_sp["rx"] = 0.28 if m_code in ("walk", "hop", "run", "float") else 0.50
+                demo_sp["rx"] = 0.28 if m_code in ("walk", "stroll_pause", "hop", "run", "float", "glide_air") else 0.50
                 demo_sp["walk_dir"] = 1.0
                 demo_sp["pause_until"] = 0.0
+                demo_sp["next_idle_mono"] = now + (1.4 if m_code == "stroll_pause" else 999.0)
                 demo_sp["last_step_mono"] = now
+
+            c = self.engine.cfg()
+            h_pct = int(c.get(f"custom_{slot_kind}_height", 0) or 0)
+            h_tag = "自動" if h_pct <= 0 else f"{h_pct}%"
 
             fam = resolve_bundled_default_font()
             p.fillRect(rect, QColor(20, 22, 28, 242))
@@ -1500,7 +1684,7 @@ class TerrariumManagerDialog(QDialog):
 
             p.setFont(QFont(fam, 8, QFont.Bold))
             p.setPen(QColor("#b8b2a6"))
-            p.drawText(QRectF(rect.x() + 10, rect.y() + 5, rect.width() - 20, 16), Qt.AlignLeft | Qt.AlignVCenter, f"活動預覽 · {m_lbl}")
+            p.drawText(QRectF(rect.x() + 10, rect.y() + 5, rect.width() - 20, 16), Qt.AlignLeft | Qt.AlignVCenter, f"動作預覽 · {m_lbl}（高度:{h_tag}）")
 
             stage = QRectF(rect.x() + 10, rect.y() + 24, rect.width() - 20, rect.height() - 32)
             p.save()
@@ -1514,7 +1698,11 @@ class TerrariumManagerDialog(QDialog):
             p.setBrush(QColor("#c7d1c6"))
             p.drawRect(QRectF(stage.left(), soil_y - 2.0, stage.width(), stage.bottom() - soil_y + 2.0))
 
-            c = self.engine.cfg()
+            if h_pct > 0:
+                ref_y = stage.top() + stage.height() * (h_pct / 100.0)
+                p.setPen(QPen(QColor(120, 140, 155, 130), 0.9, Qt.DashLine))
+                p.drawLine(QPointF(stage.left(), ref_y), QPointF(stage.right(), ref_y))
+
             paths = [x for x in (c.get(f"custom_{slot_kind}_paths") or []) if isinstance(x, str) and os.path.isfile(x)]
             pix = _load_terrarium_pixmap(paths[0]) if paths else None
             if pix is None:
@@ -1528,10 +1716,12 @@ class TerrariumManagerDialog(QDialog):
                 custom_pix=pix,
                 now=now,
                 ease=1.0,
-                total_scale=1.05,
+                total_scale=1.02,
                 motion=m_code,
                 is_dark=False,
                 is_exhibition=False,
+                height_pct=h_pct,
+                bd_col=QColor("#9a958b"),
             )
             p.restore()
             p.setPen(QPen(QColor("#bdb7ab"), 0.9))
@@ -1562,6 +1752,8 @@ class TerrariumManagerDialog(QDialog):
                 mi = cmb.findData(str(c.get(f"custom_{sk}_motion", "default") or "default"))
                 if mi >= 0:
                     cmb.setCurrentIndex(mi)
+            for sk, spn in getattr(self, "_slot_height_spins", {}).items():
+                spn.setValue(int(c.get(f"custom_{sk}_height", 0) or 0))
             for sk, spn in getattr(self, "_slot_scale_spins", {}).items():
                 spn.setValue(int(c.get(f"custom_{sk}_scale", 100) or 100))
             self._refresh_asset_labels()
@@ -1609,6 +1801,7 @@ class TerrariumManagerDialog(QDialog):
         if slot_kind:
             c[f"custom_{slot_kind}_scale"] = 100
             c[f"custom_{slot_kind}_motion"] = "default"
+            c[f"custom_{slot_kind}_height"] = 0
             self._load_cfg()
         self._refresh_asset_labels()
         self.engine.save()
@@ -1628,6 +1821,8 @@ class TerrariumManagerDialog(QDialog):
         c["custom_sprite_scale"] = int(self.sp_sprite_scale.value())
         for sk, cmb in getattr(self, "_slot_motion_combos", {}).items():
             c[f"custom_{sk}_motion"] = str(cmb.currentData() or "default")
+        for sk, spn in getattr(self, "_slot_height_spins", {}).items():
+            c[f"custom_{sk}_height"] = int(spn.value())
         for sk, spn in getattr(self, "_slot_scale_spins", {}).items():
             c[f"custom_{sk}_scale"] = int(spn.value())
         self.engine.save()
