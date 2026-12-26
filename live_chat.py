@@ -1120,7 +1120,8 @@ class LiveChatSettingsDialog(QWidget):
     def _wrap_scroll(self, inner: QWidget) -> QScrollArea:
         sc = QScrollArea()
         sc.setWidgetResizable(True)
-        inner.setStyleSheet("background: transparent;")
+        inner.setObjectName("ytsc_scroll_host")
+        inner.setStyleSheet("#ytsc_scroll_host { background: transparent; }")
         sc.setWidget(inner)
         return sc
 
@@ -2126,7 +2127,8 @@ class StreamerMonitorChatWindow(QWidget):
         self.scroll.setObjectName("MonitorFeedScroll")
         self.scroll.setWidgetResizable(True)
         self.feed_container = QWidget()
-        self.feed_container.setStyleSheet("background: transparent;")
+        self.feed_container.setObjectName("ytsc_scroll_host")
+        self.feed_container.setStyleSheet("#ytsc_scroll_host { background: transparent; }")
         self.feed_layout = QVBoxLayout(self.feed_container)
         self.feed_layout.setContentsMargins(10, 10, 10, 10)
         self.feed_layout.setSpacing(8)

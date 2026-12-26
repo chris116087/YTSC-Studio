@@ -190,7 +190,7 @@ QPushButton:disabled {{
     color: {TEXT_MUTED};
     border-color: {BORDER_SUBTLE};
 }}
-QLineEdit, QSpinBox, QComboBox, QTextEdit, QListWidget {{
+QLineEdit, QSpinBox, QDateEdit, QComboBox, QTextEdit, QListWidget {{
     background-color: {BG_CRUST};
     border: 1px solid {BORDER_SUBTLE};
     border-radius: 0px;
@@ -199,17 +199,17 @@ QLineEdit, QSpinBox, QComboBox, QTextEdit, QListWidget {{
     selection-background-color: #3a3f4a;
     selection-color: #ffffff;
 }}
-QLineEdit:focus, QSpinBox:focus, QComboBox:focus, QTextEdit:focus {{
+QLineEdit:focus, QSpinBox:focus, QDateEdit:focus, QComboBox:focus, QTextEdit:focus {{
     border: 1px solid {TEXT_SUB};
     background-color: #14161a;
 }}
-QComboBox::drop-down {{
+QComboBox::drop-down, QDateEdit::drop-down {{
     subcontrol-origin: padding;
     subcontrol-position: top right;
     border: none;
     width: 24px;
 }}
-QComboBox::down-arrow {{
+QComboBox::down-arrow, QDateEdit::down-arrow {{
     width: 0px;
     height: 0px;
     border-left: 4px solid transparent;
@@ -219,12 +219,23 @@ QComboBox::down-arrow {{
 }}
 QComboBox QAbstractItemView {{
     background-color: {BG_MANTLE};
+    color: {TEXT_PRIMARY};
     border: 1px solid {BORDER_STRONG};
     border-radius: 0px;
     selection-background-color: {SURFACE_1};
     selection-color: #ffffff;
     outline: 0;
     padding: 3px;
+}}
+QCalendarWidget QWidget {{
+    background-color: {BG_MANTLE};
+    color: {TEXT_PRIMARY};
+}}
+QCalendarWidget QAbstractItemView {{
+    background-color: {BG_BASE};
+    color: {TEXT_PRIMARY};
+    selection-background-color: {SURFACE_1};
+    selection-color: #ffffff;
 }}
 QListWidget {{
     outline: 0;
@@ -933,6 +944,51 @@ def _sync_item_view_foregrounds(view: QWidget, mode: str) -> None:
                 it.setForeground(QColor(theme_hex(str(saved), mode)))
 
 
+_COMBO_VIEW_DARK_QSS = (
+    f"QAbstractItemView {{ background-color: {BG_MANTLE}; color: {TEXT_PRIMARY}; "
+    f"border: 1px solid {BORDER_STRONG}; border-radius: 0px; "
+    f"selection-background-color: {SURFACE_1}; selection-color: #ffffff; "
+    "outline: 0; padding: 3px; }"
+    f"QAbstractItemView::item {{ padding: 4px 8px; color: {TEXT_PRIMARY}; }}"
+    f"QAbstractItemView::item:selected {{ background-color: {SURFACE_1}; color: #ffffff; }}"
+)
+
+
+def _sync_combo_popup_style(cmb, mode: str) -> None:
+    """強制確保每個 QComboBox 下拉清單擁有不透明且符合深／淺主題的背景與文字（防止上層透明樣式導致 Windows 彈窗全黑）。"""
+    try:
+        view = cmb.view()
+    except Exception:
+        return
+    if view is None:
+        return
+    from PyQt5.QtGui import QPalette
+
+    is_light = (mode == "light")
+    bg_hex = "#ffffff" if is_light else BG_MANTLE
+    fg_hex = "#1b1d22" if is_light else TEXT_PRIMARY
+    sel_bg = "#e2dfd6" if is_light else SURFACE_1
+    sel_fg = "#1b1d22" if is_light else "#ffffff"
+
+    target_qss = remap_stylesheet_for_theme(_COMBO_VIEW_DARK_QSS, mode)
+    if view.styleSheet() != target_qss:
+        view.setProperty("_ytsc_dark_qss", _COMBO_VIEW_DARK_QSS)
+        view.setStyleSheet(target_qss)
+
+    for target_w in (view, view.viewport()):
+        if target_w is None:
+            continue
+        pal = target_w.palette()
+        pal.setColor(QPalette.Base, QColor(bg_hex))
+        pal.setColor(QPalette.Window, QColor(bg_hex))
+        pal.setColor(QPalette.Text, QColor(fg_hex))
+        pal.setColor(QPalette.WindowText, QColor(fg_hex))
+        pal.setColor(QPalette.Highlight, QColor(sel_bg))
+        pal.setColor(QPalette.HighlightedText, QColor(sel_fg))
+        target_w.setPalette(pal)
+        target_w.setAutoFillBackground(True)
+
+
 def _guard_no_hscroll(w: QWidget) -> None:
     """全域防橫向拉軌保護：限制 QComboBox 不被長文字撐爆面板，並關閉一般 QScrollArea 橫向捲軸。"""
     if w is None or w.property("_ytsc_allow_hscroll") or _is_obs_overlay_widget(w):
@@ -944,6 +1000,7 @@ def _guard_no_hscroll(w: QWidget) -> None:
             w.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
         if w.minimumContentsLength() <= 0:
             w.setMinimumContentsLength(8)
+        _sync_combo_popup_style(w, _CURRENT_UI_THEME)
     elif isinstance(w, QScrollArea):
         if w.horizontalScrollBarPolicy() != Qt.ScrollBarAlwaysOff:
             w.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -1047,6 +1104,19 @@ class _AutoThemeEventFilter(QObject):
         et = event.type()
         if et == QEvent.Show and isinstance(obj, QWidget):
             if not _is_obs_overlay_widget(obj):
+                from PyQt5.QtWidgets import QComboBox
+
+                # 若是 QComboBox 的彈出下拉框（QComboBoxPrivateContainer），直接同步其父 QComboBox 的 view 樣式，不重複覆寫整個 MAIN_STYLESHEET
+                parent_w = obj.parentWidget()
+                if isinstance(parent_w, QComboBox) and obj.isWindow():
+                    prev_flag = _APPLYING_THEME
+                    _APPLYING_THEME = True
+                    try:
+                        _sync_combo_popup_style(parent_w, _CURRENT_UI_THEME)
+                    finally:
+                        _APPLYING_THEME = prev_flag
+                    return False
+
                 _guard_no_hscroll(obj)
                 synced = obj.property("_ytsc_theme_synced")
                 if synced == "dirty":
