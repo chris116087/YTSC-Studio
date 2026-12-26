@@ -1782,8 +1782,11 @@ class StreamNewspaperDialog(QDialog):
             self.ed_paper.setText(str(self._data.get("paper_name") or "實 況 日 報"))
             self.ed_issue.setText(str(self._data.get("issue_no") or "第 001 號"))
             self.ed_headline.setText(str(self._data.get("headline") or ""))
+            self.ed_headline.setCursorPosition(0)
             self.ed_subhead.setText(str(self._data.get("subhead") or ""))
+            self.ed_subhead.setCursorPosition(0)
             self.ed_caption.setText(str(self._data.get("hero_caption") or ""))
+            self.ed_caption.setCursorPosition(0)
         finally:
             self._syncing = False
 

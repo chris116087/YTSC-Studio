@@ -2784,6 +2784,7 @@ class KaraokeStudioPage(QWidget):
 
         r_lim.addWidget(lbl_max)
         r_lim.addWidget(self.spn_req_max, 1)
+        r_lim.addSpacing(8)
         r_lim.addWidget(lbl_bonus)
         r_lim.addWidget(self.spn_req_member_bonus, 1)
         rv.addLayout(r_lim)
@@ -2856,15 +2857,10 @@ class KaraokeStudioPage(QWidget):
         btn_req_clr = QPushButton("清空全部")
         btn_req_clr.setFixedHeight(26)
         btn_req_clr.clicked.connect(self.clear_all_requests)
-        btn_req_export = QPushButton("匯出歌單")
-        btn_req_export.setFixedHeight(26)
-        btn_req_export.setToolTip("一鍵匯出可點歌單（純文字 / 互動搜尋網頁）給觀眾看")
-        btn_req_export.clicked.connect(self.open_songbook_export_dialog)
-        for b in (btn_req_ok, btn_req_play, btn_req_del, btn_req_clr, btn_req_export):
+        for b in (btn_req_ok, btn_req_play, btn_req_del, btn_req_clr):
             b.setCursor(Qt.PointingHandCursor)
         req_act2.addWidget(btn_req_del, 1)
         req_act2.addWidget(btn_req_clr, 1)
-        req_act2.addWidget(btn_req_export, 1)
         req_v.addLayout(req_act2)
 
         # Right Tab 2: OBS 視窗外觀設定

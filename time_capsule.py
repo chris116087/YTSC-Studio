@@ -1188,8 +1188,10 @@ class TimeCapsuleDialog(QDialog):
         if is_open:
             self.btn_obs.setText(" 關閉時光膠囊 (OBS)")
             self.btn_obs.setIcon(get_duotone_icon("stop", 15, "rose"))
-            self.btn_obs.setStyleSheet(STOP_BTN_STYLE)
+            self.btn_obs.setProperty("_ytsc_dark_qss", STOP_BTN_STYLE)
+            self.btn_obs.setStyleSheet(remap_stylesheet_for_theme(STOP_BTN_STYLE))
         else:
             self.btn_obs.setText(" 開啟時光膠囊 (OBS)")
             self.btn_obs.setIcon(get_duotone_icon("play", 15, "amber"))
-            self.btn_obs.setStyleSheet(AMBER_BTN_STYLE)
+            self.btn_obs.setProperty("_ytsc_dark_qss", AMBER_BTN_STYLE)
+            self.btn_obs.setStyleSheet(remap_stylesheet_for_theme(AMBER_BTN_STYLE))

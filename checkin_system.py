@@ -2058,7 +2058,8 @@ class CheckinManagerDialog(QDialog):
     def refresh_board_table(self) -> None:
         sid = self.engine.active_session_id()
         stitle = self.engine.active_session_title()
-        self.lbl_session_info.setText(f"目前場次：{stitle}  （自動記錄首句發言 · 可同步觀眾管理歷史紀錄）")
+        short_title = stitle if len(stitle) <= 22 else (stitle[:21] + "…")
+        self.lbl_session_info.setText(f"目前場次：{short_title} · 自動記錄每場首句發言")
         cnt = self.engine.current_session_count()
         self.lbl_session_cnt.setText(f"本場已簽到 {cnt} 位")
 

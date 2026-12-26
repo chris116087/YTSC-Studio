@@ -44,7 +44,7 @@ from PyQt5.QtWidgets import (
 
 from config import ICON_FILE
 from database import get_tag_style_colors
-from icons import get_duotone_icon
+from icons import get_duotone_icon, get_duotone_pixmap
 from preset_styles import StylePresetBar, draw_jp_card_frame, get_default_preset_data, resolve_preset_path
 from theme import (
     ACCENT_BLUE,
@@ -899,7 +899,7 @@ class LiveChatPreviewWidget(QWidget):
 
         painter.setPen(QColor("#94a3b8"))
         painter.setFont(QFont("微軟正黑體", 9))
-        painter.drawText(10, self.height() - 8, "💡 提示：直接拖曳頭像、名稱、內文或貼紙即可調整位置（下方為初見標記預覽）")
+        painter.drawText(10, self.height() - 8, "提示：直接拖曳頭像、名稱、內文或貼紙即可調整位置（下方為初見標記預覽）")
 
     def _hit_test(self, pos: QPoint):
         cfg = self.dialog.get_cfg()
@@ -1033,9 +1033,16 @@ class LiveChatSettingsDialog(QWidget):
         left_v.setContentsMargins(12, 12, 12, 12)
         left_v.setSpacing(8)
 
-        lbl_styles = QLabel("🎨 聊天室樣式清單")
+        hdr_styles = QHBoxLayout()
+        hdr_styles.setSpacing(6)
+        ico_styles = QLabel()
+        ico_styles.setPixmap(get_duotone_pixmap("palette", 16, "blue"))
+        lbl_styles = QLabel("聊天室樣式清單")
         lbl_styles.setStyleSheet(f"color: {ACCENT_BLUE}; font-weight: bold; font-size: 14px;")
-        left_v.addWidget(lbl_styles)
+        hdr_styles.addWidget(ico_styles)
+        hdr_styles.addWidget(lbl_styles)
+        hdr_styles.addStretch()
+        left_v.addLayout(hdr_styles)
 
         self.style_list = QListWidget()
         self.style_list.setItemDelegate(NoFocusItemDelegate(self.style_list))
@@ -1044,18 +1051,22 @@ class LiveChatSettingsDialog(QWidget):
         left_v.addWidget(self.style_list, 1)
 
         s_btn_row1 = QHBoxLayout()
-        btn_add = QPushButton("➕ 新增")
+        btn_add = QPushButton(" 新增")
+        btn_add.setIcon(get_duotone_icon("plus", 13, "green"))
         btn_add.clicked.connect(self.add_style)
-        btn_dup = QPushButton("📋 複製")
+        btn_dup = QPushButton(" 複製")
+        btn_dup.setIcon(get_duotone_icon("copy", 13, "blue"))
         btn_dup.clicked.connect(self.duplicate_style)
         s_btn_row1.addWidget(btn_add)
         s_btn_row1.addWidget(btn_dup)
         left_v.addLayout(s_btn_row1)
 
         s_btn_row2 = QHBoxLayout()
-        btn_ren = QPushButton("✏️ 改名")
+        btn_ren = QPushButton(" 改名")
+        btn_ren.setIcon(get_duotone_icon("edit", 13, "amber"))
         btn_ren.clicked.connect(self.rename_style)
-        btn_del = QPushButton("🗑️ 刪除")
+        btn_del = QPushButton(" 刪除")
+        btn_del.setIcon(get_duotone_icon("trash", 13, "rose"))
         btn_del.setStyleSheet(DANGER_BTN_STYLE)
         btn_del.clicked.connect(self.delete_style)
         s_btn_row2.addWidget(btn_ren)
@@ -1067,23 +1078,34 @@ class LiveChatSettingsDialog(QWidget):
         sep.setStyleSheet(f"border-top: 1px solid {BORDER_SUBTLE};")
         left_v.addWidget(sep)
 
-        lbl_test = QLabel("🧪 即時送出測試訊息")
+        hdr_test = QHBoxLayout()
+        hdr_test.setSpacing(6)
+        ico_test = QLabel()
+        ico_test.setPixmap(get_duotone_pixmap("sparkle", 14, "cyan"))
+        lbl_test = QLabel("即時送出測試訊息")
         lbl_test.setStyleSheet(f"color: {TEXT_SUB}; font-weight: bold; font-size: 12px;")
-        left_v.addWidget(lbl_test)
+        hdr_test.addWidget(ico_test)
+        hdr_test.addWidget(lbl_test)
+        hdr_test.addStretch()
+        left_v.addLayout(hdr_test)
 
-        btn_test_norm = QPushButton("💬 測試一般發言")
+        btn_test_norm = QPushButton(" 測試一般發言")
+        btn_test_norm.setIcon(get_duotone_icon("chat", 13, "slate"))
         btn_test_norm.clicked.connect(lambda: self._send_test_msg(False, "YouTube"))
-        btn_test_first = QPushButton("🌱 測試初見發言")
+        btn_test_first = QPushButton(" 測試初見發言")
+        btn_test_first.setIcon(get_duotone_icon("sparkle", 13, "green"))
         btn_test_first.setStyleSheet(SUCCESS_BTN_STYLE)
         btn_test_first.clicked.connect(lambda: self._send_test_msg(True, "YouTube"))
-        btn_test_tw = QPushButton("💜 測試 Twitch 初見")
+        btn_test_tw = QPushButton(" 測試 Twitch 初見")
+        btn_test_tw.setIcon(get_duotone_icon("sparkle", 13, "purple"))
         btn_test_tw.clicked.connect(lambda: self._send_test_msg(True, "Twitch"))
 
         left_v.addWidget(btn_test_norm)
         left_v.addWidget(btn_test_first)
         left_v.addWidget(btn_test_tw)
 
-        btn_toggle_win = QPushButton("📺 開啟 / 關閉懸浮窗")
+        btn_toggle_win = QPushButton(" 開啟 / 關閉懸浮窗")
+        btn_toggle_win.setIcon(get_duotone_icon("play", 14, "blue"))
         btn_toggle_win.setStyleSheet(PRIMARY_BTN_STYLE)
         btn_toggle_win.setFixedHeight(38)
         btn_toggle_win.clicked.connect(self.main_app.toggle_live_chat_obs)
@@ -1108,11 +1130,12 @@ class LiveChatSettingsDialog(QWidget):
         right_v.addWidget(self.preset_bar)
 
         self.tabs = QTabWidget()
+        self.tabs.setIconSize(QSize(14, 14))
         self.tabs.setStyleSheet(SUB_TAB_STYLE)
-        self.tabs.addTab(self._build_tab_typography(), "🔤 字體與顏色")
-        self.tabs.addTab(self._build_tab_layout(), "📐 卡片與排版")
-        self.tabs.addTab(self._build_tab_first_time(), "🌱 初見標記")
-        self.tabs.addTab(self._build_tab_stickers(), "✨ 貼紙管理")
+        self.tabs.addTab(self._build_tab_typography(), get_duotone_icon("palette", 14, "blue"), " 字體與顏色")
+        self.tabs.addTab(self._build_tab_layout(), get_duotone_icon("layers", 14, "cyan"), " 卡片與排版")
+        self.tabs.addTab(self._build_tab_first_time(), get_duotone_icon("sparkle", 14, "green"), " 初見標記")
+        self.tabs.addTab(self._build_tab_stickers(), get_duotone_icon("sparkle", 14, "purple"), " 貼紙管理")
         right_v.addWidget(self.tabs, 1)
 
         root.addLayout(right_v, 1)
@@ -1334,7 +1357,7 @@ class LiveChatSettingsDialog(QWidget):
         v.setSpacing(12)
 
         hint = QLabel(
-            "🌱 系統會自動比對「觀眾管理」資料庫：凡是歷史上第一次來台留言的觀眾，就會自動觸發下方的初見標記與專屬高亮效果！"
+            "系統會自動比對「觀眾管理」資料庫：凡是歷史上第一次來台留言的觀眾，就會自動觸發下方的初見標記與專屬高亮效果！"
         )
         hint.setWordWrap(True)
         hint.setStyleSheet(
@@ -1386,9 +1409,11 @@ class LiveChatSettingsDialog(QWidget):
         top_h.addWidget(self.sticker_list, 1)
 
         btn_col = QVBoxLayout()
-        btn_add_st = QPushButton("➕ 新增貼紙")
+        btn_add_st = QPushButton(" 新增貼紙")
+        btn_add_st.setIcon(get_duotone_icon("plus", 13, "green"))
         btn_add_st.clicked.connect(self._add_stickers)
-        btn_del_st = QPushButton("🗑️ 刪除所選")
+        btn_del_st = QPushButton(" 刪除所選")
+        btn_del_st.setIcon(get_duotone_icon("trash", 13, "rose"))
         btn_del_st.setStyleSheet(DANGER_BTN_STYLE)
         btn_del_st.clicked.connect(self._del_sticker)
         btn_col.addWidget(btn_add_st)
@@ -1408,7 +1433,7 @@ class LiveChatSettingsDialog(QWidget):
 
         chk_r = QHBoxLayout()
         self.chk_st_front = QCheckBox("顯示於文字上層")
-        self.chk_st_only_first = QCheckBox("🌱 僅初見觀眾顯示")
+        self.chk_st_only_first = QCheckBox("僅初見觀眾顯示")
         self.chk_st_locked = QCheckBox("🔒 鎖定位置")
         chk_r.addWidget(self.chk_st_front)
         chk_r.addWidget(self.chk_st_only_first)
@@ -1433,7 +1458,7 @@ class LiveChatSettingsDialog(QWidget):
         self.style_list.blockSignals(True)
         self.style_list.clear()
         for i, st in enumerate(styles):
-            self.style_list.addItem(f"💬 {st.get('name', f'樣式 {i+1}')}")
+            self.style_list.addItem(f"{st.get('name', f'樣式 {i+1}')}")
         active = max(0, min(active, len(styles) - 1))
         self.style_list.setCurrentRow(active)
         self.style_list.blockSignals(False)

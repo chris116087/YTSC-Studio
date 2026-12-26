@@ -943,7 +943,7 @@ class ProgressBarSettingsDialog(QWidget):
             w.setObjectName("ytsc_scroll_host")
             w.setStyleSheet("#ytsc_scroll_host { background: transparent; }")
             lay = QVBoxLayout(w)
-            lay.setContentsMargins(2, 10, 4, 8)
+            lay.setContentsMargins(4, 10, 14, 8)
             lay.setSpacing(10)
             sc.setWidget(w)
             return sc, lay
@@ -1033,9 +1033,11 @@ class ProgressBarSettingsDialog(QWidget):
         sess_row.setSpacing(8)
         self.combo_stream_scope = QComboBox()
         self.combo_stream_scope.setFixedHeight(32)
+        self.combo_stream_scope.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.combo_stream_scope.setMinimumContentsLength(10)
         self.combo_stream_scope.wheelEvent = lambda e: e.ignore()
         self.combo_stream_scope.currentIndexChanged.connect(self.update_preview)
-        btn_refresh_sess = QPushButton(" 重新整理場次")
+        btn_refresh_sess = QPushButton(" 重整場次")
         btn_refresh_sess.setIcon(get_duotone_icon("refresh", 13, "cyan"))
         btn_refresh_sess.setIconSize(QSize(13, 13))
         btn_refresh_sess.setFixedHeight(32)
@@ -1074,7 +1076,7 @@ class ProgressBarSettingsDialog(QWidget):
                 self.chk_src_bmac,
             )
         ):
-            src_grid.addWidget(chk, idx // 3, idx % 3)
+            src_grid.addWidget(chk, idx // 2, idx % 2)
         csrc_v.addLayout(src_grid)
         t1_v.addWidget(c_src)
         t1_v.addStretch()

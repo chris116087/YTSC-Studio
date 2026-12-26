@@ -951,8 +951,11 @@ class PostcardMailboxDialog(QDialog):
         self.chk_enabled.setChecked(bool(cfg.get("enabled", True)))
         self.chk_sc.setChecked(bool(cfg.get("auto_collect_sc", True)))
         self.in_cmd.setText(str(cfg.get("command", "!投稿, !明信片")))
+        self.in_cmd.setCursorPosition(0)
         self.in_station.setText(str(cfg.get("station_title", "LATE NIGHT RADIO")))
+        self.in_station.setCursorPosition(0)
         self.in_stamp.setText(str(cfg.get("stamp_label", "已回復")))
+        self.in_stamp.setCursorPosition(0)
         fi = self.cmb_frame.findData(str(cfg.get("frame_style", "ed_gallery")))
         if fi >= 0:
             self.cmb_frame.setCurrentIndex(fi)
@@ -1041,8 +1044,10 @@ class PostcardMailboxDialog(QDialog):
         if is_open:
             self.btn_obs.setText(" 關閉明信片浮窗 (OBS)")
             self.btn_obs.setIcon(get_duotone_icon("stop", 15, "rose"))
-            self.btn_obs.setStyleSheet(STOP_BTN_STYLE)
+            self.btn_obs.setProperty("_ytsc_dark_qss", STOP_BTN_STYLE)
+            self.btn_obs.setStyleSheet(remap_stylesheet_for_theme(STOP_BTN_STYLE))
         else:
             self.btn_obs.setText(" 開啟明信片浮窗 (OBS)")
             self.btn_obs.setIcon(get_duotone_icon("play", 15, "cyan"))
-            self.btn_obs.setStyleSheet(CYAN_BTN_STYLE)
+            self.btn_obs.setProperty("_ytsc_dark_qss", CYAN_BTN_STYLE)
+            self.btn_obs.setStyleSheet(remap_stylesheet_for_theme(CYAN_BTN_STYLE))

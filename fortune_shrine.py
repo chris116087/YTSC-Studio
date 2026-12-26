@@ -1103,11 +1103,18 @@ class FortuneShrineDialog(QDialog):
 
         ed_r2 = QHBoxLayout()
         ed_r2.setSpacing(6)
+        lbl_do = QLabel("宜：")
+        lbl_do.setStyleSheet("font-size: 12px; font-weight: bold; color: #546e62;")
         self.in_do = QLineEdit()
-        self.in_do.setPlaceholderText("宜：例如 點一首慢歌")
+        self.in_do.setPlaceholderText("例如：點一首慢歌")
+        lbl_dont = QLabel("忌：")
+        lbl_dont.setStyleSheet("font-size: 12px; font-weight: bold; color: #8c585a;")
         self.in_dont = QLineEdit()
-        self.in_dont.setPlaceholderText("忌：例如 偷睡覺被點名")
+        self.in_dont.setPlaceholderText("例如：偷睡覺被點名")
+        ed_r2.addWidget(lbl_do)
         ed_r2.addWidget(self.in_do, 1)
+        ed_r2.addSpacing(4)
+        ed_r2.addWidget(lbl_dont)
         ed_r2.addWidget(self.in_dont, 1)
         dv.addLayout(ed_r2)
 
@@ -1220,8 +1227,11 @@ class FortuneShrineDialog(QDialog):
             if ti >= 0:
                 self.cmb_tier.setCurrentIndex(ti)
             self.in_verse.setText(str(item.get("verse", "")))
+            self.in_verse.setCursorPosition(0)
             self.in_do.setText(str(item.get("do", "")))
+            self.in_do.setCursorPosition(0)
             self.in_dont.setText(str(item.get("dont", "")))
+            self.in_dont.setCursorPosition(0)
             self.preview.set_sample(item, is_golden=(item.get("tier") == "特大吉"))
 
     def _on_add_fortune(self) -> None:
@@ -1284,8 +1294,10 @@ class FortuneShrineDialog(QDialog):
         if is_open:
             self.btn_obs.setText(" 關閉籤詩浮窗 (OBS)")
             self.btn_obs.setIcon(get_duotone_icon("stop", 15, "rose"))
-            self.btn_obs.setStyleSheet(STOP_BTN_STYLE)
+            self.btn_obs.setProperty("_ytsc_dark_qss", STOP_BTN_STYLE)
+            self.btn_obs.setStyleSheet(remap_stylesheet_for_theme(STOP_BTN_STYLE))
         else:
             self.btn_obs.setText(" 開啟籤詩浮窗 (OBS)")
             self.btn_obs.setIcon(get_duotone_icon("play", 15, "purple"))
-            self.btn_obs.setStyleSheet(PURPLE_BTN_STYLE)
+            self.btn_obs.setProperty("_ytsc_dark_qss", PURPLE_BTN_STYLE)
+            self.btn_obs.setStyleSheet(remap_stylesheet_for_theme(PURPLE_BTN_STYLE))
