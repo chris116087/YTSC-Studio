@@ -92,7 +92,7 @@ jobs:
           $src = (Resolve-Path "dist\YTSC Studio").Path
           $dst = Join-Path (Resolve-Path "dist").Path $env:ZIP_NAME
           if (Test-Path $dst) { Remove-Item -Force $dst }
-          python -c "import os, zipfile; src=r'$src'; dst=r'$dst'; zf=zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED, compresslevel=6); [zf.write(os.path.join(r,f), os.path.relpath(os.path.join(r,f), os.path.dirname(src))) for r,_,fs in os.walk(src) for f in fs]; zf.close(); print('ZIP_MB=', round(os.path.getsize(dst)/1048576, 1))"
+          python -c "import os, zipfile; src=r'$src'; dst=r'$dst'; zf=zipfile.ZipFile(dst, 'w', zipfile.ZIP_DEFLATED, compresslevel=9); [zf.write(os.path.join(r,f), os.path.relpath(os.path.join(r,f), os.path.dirname(src))) for r,_,fs in os.walk(src) for f in fs]; zf.close(); print('ZIP_MB=', round(os.path.getsize(dst)/1048576, 1))"
 
       - name: Publish GitHub Release & upload ZIP (cloud high-speed)
         env:

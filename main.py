@@ -7170,6 +7170,9 @@ def _run_frozen_self_check(report_path: str) -> int:
         report["errors"].append(f"onnxruntime import failed: {e}")
 
     try:
+        from karaoke_ai_lrc import _install_lightweight_fw_audio_shim
+
+        _install_lightweight_fw_audio_shim()
         import ctranslate2 as _ct2
         import faster_whisper as _fw
 
@@ -7184,7 +7187,7 @@ def _run_frozen_self_check(report_path: str) -> int:
     except Exception as e:
         report["errors"].append(f"faster_whisper/ctranslate2 failed: {e}")
 
-    for mod_name in ("soundfile", "sounddevice", "av", "yt_dlp", "requests"):
+    for mod_name in ("soundfile", "sounddevice", "yt_dlp", "requests"):
         try:
             __import__(mod_name)
             report["checks"][mod_name] = True

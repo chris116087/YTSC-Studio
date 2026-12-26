@@ -1271,11 +1271,113 @@ class CudaRuntimeInstallWorker(QThread):
             self.finished_result.emit(False, str(e))
 
 
+def _resolve_ffmpeg_exe() -> Optional[str]:
+    import shutil
+
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    for root in (BASE_DIR, os.path.dirname(os.path.abspath(__file__)), os.getcwd()):
+        for rel in (os.path.join("bin", "ffmpeg.exe"), "ffmpeg.exe"):
+            cand = os.path.join(root, rel)
+            if os.path.isfile(cand):
+                return cand
+    return None
+
+
+def _install_lightweight_fw_audio_shim() -> None:
+    """
+    若打包版已瘦身移除 76MB 重複的 PyAV (av)，在匯入 faster_whisper 前注入極輕量
+    faster_whisper.audio 模組（直接使用隨附 bin/ffmpeg.exe + soundfile 解碼為 16kHz float32），
+    讓離線 Whisper 對拍 100% 正常運作且零功能損失。
+    """
+    if "faster_whisper.audio" in sys.modules:
+        return
+    try:
+        if importlib.util.find_spec("av") is not None:
+            return
+    except Exception:
+        pass
+
+    import types
+    import numpy as np
+
+    mod = types.ModuleType("faster_whisper.audio")
+
+    def decode_audio(input_file, sampling_rate: int = 16000, split_stereo: bool = False):
+        sr = int(sampling_rate or 16000)
+        channels = 2 if split_stereo else 1
+
+        # 快速路徑：若已是本地 WAV/FLAC 且取樣率與聲道吻合，直接由 soundfile 讀取（零子行程）
+        if isinstance(input_file, (str, os.PathLike)):
+            path_str = os.fspath(input_file)
+            ext = os.path.splitext(path_str)[1].lower()
+            if ext in (".wav", ".flac", ".ogg"):
+                try:
+                    import soundfile as sf
+
+                    info = sf.info(path_str)
+                    if int(info.samplerate) == sr:
+                        data, _ = sf.read(path_str, dtype="float32", always_2d=True)
+                        if split_stereo:
+                            if data.shape[1] >= 2:
+                                return data[:, 0].copy(), data[:, 1].copy()
+                            mono = data[:, 0].copy()
+                            return mono, mono.copy()
+                        return data.mean(axis=1).astype(np.float32) if data.shape[1] > 1 else data[:, 0].astype(np.float32)
+                except Exception:
+                    pass
+
+        ffmpeg = _resolve_ffmpeg_exe()
+        if not ffmpeg:
+            raise RuntimeError("找不到隨附 ffmpeg.exe，無法解碼音檔供 AI 對拍使用")
+
+        creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        if isinstance(input_file, (str, os.PathLike)):
+            cmd = [
+                ffmpeg, "-nostdin", "-threads", "0", "-v", "error",
+                "-i", os.fspath(input_file),
+                "-f", "s16le", "-ac", str(channels), "-acodec", "pcm_s16le", "-ar", str(sr), "-",
+            ]
+            proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=creationflags)
+        else:
+            raw_bytes = input_file.read()
+            cmd = [
+                ffmpeg, "-threads", "0", "-v", "error",
+                "-i", "pipe:0",
+                "-f", "s16le", "-ac", str(channels), "-acodec", "pcm_s16le", "-ar", str(sr), "pipe:1",
+            ]
+            proc = subprocess.run(cmd, input=raw_bytes, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=creationflags)
+
+        if proc.returncode != 0 or not proc.stdout:
+            err = (proc.stderr or b"").decode("utf-8", errors="ignore").strip()
+            raise RuntimeError(f"ffmpeg 解碼 AI 音訊失敗：{err or '空白輸出'}")
+
+        audio = np.frombuffer(proc.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+        if split_stereo:
+            return audio[0::2], audio[1::2]
+        return audio
+
+    def pad_or_trim(array, length: int = 3000, *, axis: int = -1):
+        if array.shape[axis] > length:
+            array = array.take(indices=range(length), axis=axis)
+        if array.shape[axis] < length:
+            pad_widths = [(0, 0)] * array.ndim
+            pad_widths[axis] = (0, length - array.shape[axis])
+            array = np.pad(array, pad_widths)
+        return array
+
+    mod.decode_audio = decode_audio
+    mod.pad_or_trim = pad_or_trim
+    sys.modules["faster_whisper.audio"] = mod
+
+
 def _load_whisper_model_fast(local_model_dir: str, force_cpu: bool = False):
     """
     優先啟用 NVIDIA RTX GPU (CUDA float16 / int8_float16)，若環境未裝 CUDA Runtime 或無獨顯則自動退回 CPU int8。
     回傳 (model, is_cuda, accel_label)。
     """
+    _install_lightweight_fw_audio_shim()
     import ctranslate2
     from faster_whisper import WhisperModel
 
@@ -1328,6 +1430,7 @@ def generate_ai_lrc(
     if not source_audio_path or not os.path.exists(source_audio_path):
         raise FileNotFoundError(f"找不到音檔：{source_audio_path}")
 
+    _install_lightweight_fw_audio_shim()
     from faster_whisper import BatchedInferencePipeline
     from karaoke_ai_vocal import extract_vocals_16k_wav, find_cached_instrumental, is_ai_vocal_available
 
