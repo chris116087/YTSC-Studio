@@ -439,23 +439,49 @@ class LaunchPresetDialog(QDialog):
 
 
 DEFAULT_TOOLS_ORDER = [
+    "live_chat",
     "progress_bar",
     "keyword_counter",
-    "live_chat",
-    "interactive",
-    "backup",
     "bgm",
-    "checkin",
-    "wheel",
-    "newspaper",
     "vibe",
-    "terrarium",
+    "wheel",
+    "interactive",
     "raid_auction",
+    "fortune_shrine",
     "lightstick_sea",
+    "checkin",
+    "terrarium",
     "time_capsule",
     "postcard_mailbox",
-    "fortune_shrine",
+    "newspaper",
+    "backup",
 ]
+
+TOOLS_CATEGORY_TABS = [
+    ("all", "全部"),
+    ("core", "常用畫面"),
+    ("interactive", "互動企劃"),
+    ("community", "社群紀念"),
+]
+
+TOOL_CATEGORY_MAP = {
+    "live_chat": "core",
+    "progress_bar": "core",
+    "keyword_counter": "core",
+    "bgm": "core",
+    "vibe": "core",
+    "wheel": "interactive",
+    "interactive": "interactive",
+    "raid_auction": "interactive",
+    "fortune_shrine": "interactive",
+    "lightstick_sea": "interactive",
+    "checkin": "community",
+    "terrarium": "community",
+    "time_capsule": "community",
+    "postcard_mailbox": "community",
+    "newspaper": "community",
+    "backup": "community",
+}
 
 
 class _DragGripWidget(QWidget):
@@ -981,6 +1007,7 @@ class SCApp(QWidget):
         self._refresh_theme_toggle_btn()
         self._refresh_anim_toggle_btn()
         self._refresh_nav_indicator_color()
+        self._refresh_tools_category_pills()
         self.save_config()
         is_zh = self.current_lang == "zh"
         if self.ui_theme == "light":
@@ -1728,39 +1755,53 @@ class SCApp(QWidget):
         return page
 
     # ==========================================
-    # Page 3: 實況小工具 (可自訂顯示 + 拖曳排序 2 欄工具卡片網格)
+    # Page 3: 實況小工具 (簡潔分類分頁 + 俐落卡片 + 拖曳排序)
     # ==========================================
     def create_tools_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(24, 20, 24, 20)
-        layout.setSpacing(18)
+        layout.setContentsMargins(24, 18, 24, 18)
+        layout.setSpacing(12)
 
         tools_hdr = self._make_page_header(
             "實況小工具",
-            "開啟 OBS 透明懸浮小工具 · 可直接拖曳卡片自由排序，或點右上角自訂要顯示的工具",
+            "依類型快速篩選 · 拖曳卡片可排序，右上角可自訂顯示項目",
             "tools",
             "amber",
         )
-        self.btn_tools_customize = QPushButton(" 自訂顯示工具 (12/12)")
-        self.btn_tools_customize.setIcon(get_duotone_icon("settings", 15, "amber"))
-        self.btn_tools_customize.setIconSize(QSize(15, 15))
-        self.btn_tools_customize.setFixedHeight(38)
+        self.btn_tools_customize = QPushButton(" 自訂顯示 (16/16)")
+        self.btn_tools_customize.setIcon(get_duotone_icon("settings", 14, "slate"))
+        self.btn_tools_customize.setIconSize(QSize(14, 14))
+        self.btn_tools_customize.setFixedHeight(34)
         self.btn_tools_customize.setCursor(Qt.PointingHandCursor)
-        self.btn_tools_customize.setStyleSheet(AMBER_BTN_STYLE)
         self.btn_tools_customize.setToolTip("勾選要顯示的小工具，或調整排列順序")
         self.btn_tools_customize.clicked.connect(self.open_tools_customize_dialog)
         tools_hdr.addWidget(self.btn_tools_customize)
         layout.addLayout(tools_hdr)
 
+        # 極簡分類分頁列（全部 / 常用畫面 / 互動企劃 / 社群紀念）
+        self._active_tools_category = "all"
+        self._tools_cat_btns = {}
+        cat_row = QHBoxLayout()
+        cat_row.setSpacing(6)
+        for cat_key, cat_label in TOOLS_CATEGORY_TABS:
+            btn = QPushButton(cat_label)
+            btn.setFixedHeight(30)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.clicked.connect(lambda _c=False, ck=cat_key: self._set_tools_category(ck))
+            self._tools_cat_btns[cat_key] = btn
+            cat_row.addWidget(btn)
+        cat_row.addStretch()
+        layout.addLayout(cat_row)
+
         self.tools_grid = QGridLayout()
-        self.tools_grid.setSpacing(16)
+        self.tools_grid.setSpacing(10)
         self._tool_cards = {}
         self._tool_meta = {}
 
-        def _make_tool_card(tool_id: str, icon_name: str, tone: str, title: str, title_color: str, desc: str):
+        def _make_tool_card(tool_id: str, icon_name: str, tone: str, title: str, _title_color: str, desc: str):
             card = DraggableToolCard(tool_id, self._reorder_tool_card)
-            card.setMinimumHeight(185)
+            card.setMinimumHeight(106)
             install_hover_glow(
                 card,
                 "ToolStudioCard",
@@ -1768,473 +1809,209 @@ class SCApp(QWidget):
                 hover_bg="#212536",
                 base_border=BORDER_SUBTLE,
                 hover_border="#424f73",
-                radius=12,
+                radius=0,
             )
             v = QVBoxLayout(card)
-            v.setContentsMargins(20, 18, 20, 18)
+            v.setContentsMargins(14, 12, 14, 12)
             v.setSpacing(10)
+
             head = QHBoxLayout()
-            head.setSpacing(12)
+            head.setSpacing(10)
             ic = QLabel()
-            ic.setFixedSize(40, 40)
+            ic.setFixedSize(32, 32)
             ic.setAlignment(Qt.AlignCenter)
-            ic.setPixmap(get_duotone_pixmap(icon_name, 22, tone))
+            ic.setPixmap(get_duotone_pixmap(icon_name, 18, tone))
             ic.setStyleSheet(
                 f"background-color: {BG_CRUST}; border: 1px solid {BORDER_SUBTLE}; border-radius: 0px;"
             )
+
+            txt_v = QVBoxLayout()
+            txt_v.setContentsMargins(0, 0, 0, 0)
+            txt_v.setSpacing(2)
             lt = QLabel(title)
-            lt.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {title_color};")
+            lt.setStyleSheet(f"font-size: 14px; font-weight: bold; color: {TEXT_PRIMARY};")
+            ld = QLabel(desc)
+            ld.setStyleSheet(f"font-size: 11px; color: {TEXT_SUB};")
+            txt_v.addWidget(lt)
+            txt_v.addWidget(ld)
+
             grip = _DragGripWidget(card)
             head.addWidget(ic)
-            head.addWidget(lt)
-            head.addStretch()
-            head.addWidget(grip)
-            ld = QLabel(desc)
-            ld.setWordWrap(True)
-            ld.setStyleSheet(f"font-size: 12px; color: {TEXT_SUB}; line-height: 1.4;")
+            head.addLayout(txt_v, 1)
+            head.addWidget(grip, 0, Qt.AlignTop)
             v.addLayout(head)
-            v.addWidget(ld)
-            v.addStretch()
+
             self._tool_cards[tool_id] = card
             self._tool_meta[tool_id] = {"title": title, "icon": icon_name, "tone": tone}
             return card, v
 
-        # 1. 目標進度條管理
-        card_prog, pv = _make_tool_card(
-            "progress_bar",
-            "goal",
-            "amber",
-            "目標進度條管理",
-            ACCENT_YELLOW,
-            "設定直播斗內目標金額、動畫風格與外觀樣式，一鍵開啟 OBS 透明進度條。",
-        )
-        prog_btn_row = QHBoxLayout()
-        prog_btn_row.setSpacing(10)
-        self.btn_prog_settings = QPushButton(" 設定")
-        self.btn_prog_settings.setIcon(get_duotone_icon("settings", 15, "slate"))
-        self.btn_prog_settings.setIconSize(QSize(15, 15))
-        self.btn_prog_settings.setFixedHeight(40)
-        self.btn_prog_settings.clicked.connect(self.open_pb_settings)
-        self.btn_pb_obs = QPushButton(" 開啟進度條")
-        self.btn_pb_obs.setIcon(get_duotone_icon("play", 15, "amber"))
-        self.btn_pb_obs.setIconSize(QSize(15, 15))
-        self.btn_pb_obs.setFixedHeight(40)
-        self.btn_pb_obs.setStyleSheet(AMBER_BTN_STYLE)
-        self.btn_pb_obs.clicked.connect(self.toggle_pb_obs)
-        prog_btn_row.addWidget(self.btn_prog_settings, 1)
-        prog_btn_row.addWidget(self.btn_pb_obs, 1)
-        pv.addLayout(prog_btn_row)
+        def _cfg_btn(text: str, handler, icon_name: str = "settings", tone: str = "slate") -> QPushButton:
+            b = QPushButton(f" {text}")
+            b.setIcon(get_duotone_icon(icon_name, 14, tone))
+            b.setIconSize(QSize(14, 14))
+            b.setFixedHeight(32)
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(handler)
+            return b
 
-        # 3. 關鍵字計數器
-        card_kw, kv = _make_tool_card(
-            "keyword_counter",
-            "counter",
-            "cyan",
-            "關鍵字計數器",
-            ACCENT_CYAN,
-            "偵測聊天室指定關鍵字自動 +1（如早安台），透明背景與貼紙自由排版。",
-        )
-        kw_btn_row = QHBoxLayout()
-        kw_btn_row.setSpacing(10)
-        self.btn_kw_settings = QPushButton(" 設定")
-        self.btn_kw_settings.setIcon(get_duotone_icon("settings", 15, "slate"))
-        self.btn_kw_settings.setIconSize(QSize(15, 15))
-        self.btn_kw_settings.setFixedHeight(40)
-        self.btn_kw_settings.clicked.connect(self.open_kw_settings)
-        self.btn_kw_obs = QPushButton(" 開啟計數器")
-        self.btn_kw_obs.setIcon(get_duotone_icon("play", 15, "cyan"))
-        self.btn_kw_obs.setIconSize(QSize(15, 15))
-        self.btn_kw_obs.setFixedHeight(40)
-        self.btn_kw_obs.setStyleSheet(CYAN_BTN_STYLE)
-        self.btn_kw_obs.clicked.connect(self.toggle_kw_obs)
-        kw_btn_row.addWidget(self.btn_kw_settings, 1)
-        kw_btn_row.addWidget(self.btn_kw_obs, 1)
-        kv.addLayout(kw_btn_row)
+        def _act_btn(text: str, handler, style: str = PRIMARY_BTN_STYLE, icon_name: str = "play", tone: str = "blue") -> QPushButton:
+            b = QPushButton(f" {text}")
+            b.setIcon(get_duotone_icon(icon_name, 14, tone))
+            b.setIconSize(QSize(14, 14))
+            b.setFixedHeight(32)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setStyleSheet(style)
+            b.clicked.connect(handler)
+            return b
 
-        # 4. 即時聊天室（雙模式：OBS 畫面美美版 + 實況主監看導播版）
-        card_chat, chv = _make_tool_card(
-            "live_chat",
-            "chat",
-            "purple",
-            "即時聊天室（雙模式）",
-            ACCENT_PURPLE,
-            "「OBS 畫面版」可拖曳自訂美觀樣式與貼紙；「實況主監看版」即時帶入觀眾管理備註、會員與看台率。",
-        )
-        chat_btn_row = QHBoxLayout()
-        chat_btn_row.setSpacing(8)
-        self.btn_chat_settings = QPushButton(" 畫面外觀設定")
-        self.btn_chat_settings.setIcon(get_duotone_icon("settings", 15, "slate"))
-        self.btn_chat_settings.setIconSize(QSize(15, 15))
-        self.btn_chat_settings.setFixedHeight(36)
-        self.btn_chat_settings.clicked.connect(self.open_live_chat_settings)
-        self.btn_chat_obs = QPushButton(" 開啟畫面聊天室 (OBS)")
-        self.btn_chat_obs.setIcon(get_duotone_icon("play", 15, "purple"))
-        self.btn_chat_obs.setIconSize(QSize(15, 15))
-        self.btn_chat_obs.setFixedHeight(36)
-        self.btn_chat_obs.setStyleSheet(PURPLE_BTN_STYLE)
-        self.btn_chat_obs.clicked.connect(self.toggle_live_chat_obs)
-        chat_btn_row.addWidget(self.btn_chat_settings, 1)
-        chat_btn_row.addWidget(self.btn_chat_obs, 1)
-        chv.addLayout(chat_btn_row)
+        # === 常用畫面 (5) ===
+        card_chat, chv = _make_tool_card("live_chat", "chat", "purple", "即時聊天室", TEXT_PRIMARY, "OBS 畫面聊天室 ＋ 實況主監看版")
+        chat_row = QHBoxLayout()
+        chat_row.setSpacing(6)
+        self.btn_chat_settings = _cfg_btn("設定", self.open_live_chat_settings)
+        self.btn_monitor_chat = _cfg_btn("監看", self.toggle_monitor_chat_window, "audience", "blue")
+        self.btn_chat_obs = _act_btn("開啟浮窗", self.toggle_live_chat_obs, PURPLE_BTN_STYLE, "play", "purple")
+        chat_row.addWidget(self.btn_chat_settings, 1)
+        chat_row.addWidget(self.btn_monitor_chat, 1)
+        chat_row.addWidget(self.btn_chat_obs, 2)
+        chv.addLayout(chat_row)
 
-        self.btn_monitor_chat = QPushButton(" 開啟實況主監看聊天室（含觀眾資訊）")
-        self.btn_monitor_chat.setIcon(get_duotone_icon("audience", 15, "blue"))
-        self.btn_monitor_chat.setIconSize(QSize(15, 15))
-        self.btn_monitor_chat.setFixedHeight(36)
-        self.btn_monitor_chat.setStyleSheet(PRIMARY_BTN_STYLE)
-        self.btn_monitor_chat.clicked.connect(self.toggle_monitor_chat_window)
-        chv.addWidget(self.btn_monitor_chat)
+        card_prog, pv = _make_tool_card("progress_bar", "goal", "amber", "目標進度條", TEXT_PRIMARY, "斗內目標金額與達標動畫浮窗")
+        prog_row = QHBoxLayout()
+        prog_row.setSpacing(6)
+        self.btn_prog_settings = _cfg_btn("設定", self.open_pb_settings)
+        self.btn_pb_obs = _act_btn("開啟進度條", self.toggle_pb_obs, AMBER_BTN_STYLE, "play", "amber")
+        prog_row.addWidget(self.btn_prog_settings, 1)
+        prog_row.addWidget(self.btn_pb_obs, 2)
+        pv.addLayout(prog_row)
 
-        # 5. 聊天室抽獎與投票（串接會員權重與看台率）
-        card_inter, iv = _make_tool_card(
-            "interactive",
-            "sparkle",
-            "amber",
-            "聊天室抽獎與即時投票",
-            ACCENT_YELLOW,
-            "抓聊天室關鍵字抽獎或即時投票，支援會員加權、30 天看台率門檻與 OBS 透明互動視窗。",
-        )
-        inter_btn_row = QHBoxLayout()
-        inter_btn_row.setSpacing(8)
-        self.btn_inter_settings = QPushButton(" 控制面板")
-        self.btn_inter_settings.setIcon(get_duotone_icon("settings", 15, "slate"))
-        self.btn_inter_settings.setIconSize(QSize(15, 15))
-        self.btn_inter_settings.setFixedHeight(38)
-        self.btn_inter_settings.clicked.connect(self.open_interactive_window)
+        card_kw, kv = _make_tool_card("keyword_counter", "counter", "cyan", "關鍵字計數器", TEXT_PRIMARY, "偵測聊天室指定關鍵字自動 +1")
+        kw_row = QHBoxLayout()
+        kw_row.setSpacing(6)
+        self.btn_kw_settings = _cfg_btn("設定", self.open_kw_settings)
+        self.btn_kw_obs = _act_btn("開啟計數器", self.toggle_kw_obs, CYAN_BTN_STYLE, "play", "cyan")
+        kw_row.addWidget(self.btn_kw_settings, 1)
+        kw_row.addWidget(self.btn_kw_obs, 2)
+        kv.addLayout(kw_row)
 
-        self.btn_inter_obs = QPushButton(" 開啟互動視窗")
-        self.btn_inter_obs.setIcon(get_duotone_icon("play", 15, "amber"))
-        self.btn_inter_obs.setIconSize(QSize(15, 15))
-        self.btn_inter_obs.setFixedHeight(38)
-        self.btn_inter_obs.setStyleSheet(AMBER_BTN_STYLE)
-        self.btn_inter_obs.clicked.connect(self.toggle_interactive_obs)
-        inter_btn_row.addWidget(self.btn_inter_settings, 1)
-        inter_btn_row.addWidget(self.btn_inter_obs, 1)
-        iv.addLayout(inter_btn_row)
+        card_bgm, bgmv = _make_tool_card("bgm", "volume", "cyan", "開台 BGM 播放器", TEXT_PRIMARY, "多曲漸變切換・歌回伴奏自動連動")
+        bgm_row = QHBoxLayout()
+        bgm_row.setSpacing(6)
+        self.btn_bgm_mgr = _cfg_btn("管理", self.open_bgm_manager)
+        self.btn_bgm_toggle = _act_btn("播放 BGM", self.bgm_engine.toggle_play_pause, CYAN_BTN_STYLE, "play", "cyan")
+        bgm_row.addWidget(self.btn_bgm_mgr, 1)
+        bgm_row.addWidget(self.btn_bgm_toggle, 2)
+        bgmv.addLayout(bgm_row)
 
-        # 6. 自動定時本機備份與資料還原
-        card_bak, bv = _make_tool_card(
-            "backup",
-            "download",
-            "blue",
-            "自動定時備份與還原",
-            ACCENT_BLUE,
-            "定時安全備份觀眾備註、標籤、歷史留言與收益資料成壓縮檔，支援一鍵安心還原。",
-        )
-        bak_btn_row = QHBoxLayout()
-        bak_btn_row.setSpacing(8)
-        self.btn_bak_now = QPushButton(" 立即備份")
-        self.btn_bak_now.setIcon(get_duotone_icon("download", 15, "green"))
-        self.btn_bak_now.setIconSize(QSize(15, 15))
-        self.btn_bak_now.setFixedHeight(38)
-        self.btn_bak_now.clicked.connect(self.run_manual_backup)
+        card_vibe, vbv = _make_tool_card("vibe", "revenue", "cyan", "直播情緒心電圖", TEXT_PRIMARY, "聊天室熱度波形與精華 VOD 書籤")
+        vb_row = QHBoxLayout()
+        vb_row.setSpacing(6)
+        self.btn_vibe_mgr = _cfg_btn("書籤設定", self.open_vibe_manager)
+        self.btn_vibe_obs = _act_btn("開啟心電圖", self.toggle_vibe_obs, CYAN_BTN_STYLE, "play", "cyan")
+        vb_row.addWidget(self.btn_vibe_mgr, 1)
+        vb_row.addWidget(self.btn_vibe_obs, 2)
+        vbv.addLayout(vb_row)
 
-        self.btn_bak_mgr = QPushButton(" 備份管理")
-        self.btn_bak_mgr.setIcon(get_duotone_icon("settings", 15, "blue"))
-        self.btn_bak_mgr.setIconSize(QSize(15, 15))
-        self.btn_bak_mgr.setFixedHeight(38)
-        self.btn_bak_mgr.setStyleSheet(PRIMARY_BTN_STYLE)
-        self.btn_bak_mgr.clicked.connect(self.open_backup_manager_dialog)
-        bak_btn_row.addWidget(self.btn_bak_now, 1)
-        bak_btn_row.addWidget(self.btn_bak_mgr, 1)
-        bv.addLayout(bak_btn_row)
+        # === 互動企劃 (5) ===
+        card_wheel, whv = _make_tool_card("wheel", "sparkle", "purple", "幸運轉盤與扭蛋", TEXT_PRIMARY, "自訂佔比轉盤・十連抽與 SC 連動")
+        wh_row = QHBoxLayout()
+        wh_row.setSpacing(6)
+        self.btn_wheel_mgr = _cfg_btn("設定", self.open_wheel_manager)
+        self.btn_wheel_obs = _act_btn("開啟轉盤", self.toggle_wheel_obs, PURPLE_BTN_STYLE, "play", "purple")
+        wh_row.addWidget(self.btn_wheel_mgr, 1)
+        wh_row.addWidget(self.btn_wheel_obs, 2)
+        whv.addLayout(wh_row)
 
-        # 7. 開台 BGM 播放器與伴奏自動連動
-        card_bgm, bgmv = _make_tool_card(
-            "bgm",
-            "volume",
-            "cyan",
-            "開台 BGM 播放與伴奏連動",
-            ACCENT_CYAN,
-            "支援多首 BGM 匯入與漸入漸出切換、獨立音量與漸變秒數設定，歌回播放伴奏時自動關閉並恢復。",
-        )
-        bgm_btn_row = QHBoxLayout()
-        bgm_btn_row.setSpacing(8)
-        self.btn_bgm_mgr = QPushButton(" 管理與設定")
-        self.btn_bgm_mgr.setIcon(get_duotone_icon("settings", 15, "slate"))
-        self.btn_bgm_mgr.setIconSize(QSize(15, 15))
-        self.btn_bgm_mgr.setFixedHeight(38)
-        self.btn_bgm_mgr.clicked.connect(self.open_bgm_manager)
+        card_inter, iv = _make_tool_card("interactive", "sparkle", "amber", "聊天室抽獎與投票", TEXT_PRIMARY, "關鍵字抽獎・即時民調投票浮窗")
+        inter_row = QHBoxLayout()
+        inter_row.setSpacing(6)
+        self.btn_inter_settings = _cfg_btn("控制面板", self.open_interactive_window)
+        self.btn_inter_obs = _act_btn("開啟互動窗", self.toggle_interactive_obs, AMBER_BTN_STYLE, "play", "amber")
+        inter_row.addWidget(self.btn_inter_settings, 1)
+        inter_row.addWidget(self.btn_inter_obs, 2)
+        iv.addLayout(inter_row)
 
-        self.btn_bgm_toggle = QPushButton(" 漸入播放 BGM")
-        self.btn_bgm_toggle.setIcon(get_duotone_icon("play", 15, "cyan"))
-        self.btn_bgm_toggle.setIconSize(QSize(15, 15))
-        self.btn_bgm_toggle.setFixedHeight(38)
-        self.btn_bgm_toggle.setStyleSheet(CYAN_BTN_STYLE)
-        self.btn_bgm_toggle.clicked.connect(self.bgm_engine.toggle_play_pause)
-        bgm_btn_row.addWidget(self.btn_bgm_mgr, 1)
-        bgm_btn_row.addWidget(self.btn_bgm_toggle, 1)
-        bgmv.addLayout(bgm_btn_row)
+        card_raid, rdv = _make_tool_card("raid_auction", "crown", "purple", "共鬥魔王 / SC 競標", TEXT_PRIMARY, "聊天室集體討伐魔王・SC 競標台")
+        rd_row = QHBoxLayout()
+        rd_row.setSpacing(6)
+        self.btn_raid_mgr = _cfg_btn("控制", self.open_raid_manager)
+        self.btn_raid_obs = _act_btn("開啟對決窗", self.toggle_raid_obs, PURPLE_BTN_STYLE, "play", "purple")
+        rd_row.addWidget(self.btn_raid_mgr, 1)
+        rd_row.addWidget(self.btn_raid_obs, 2)
+        rdv.addLayout(rd_row)
 
-        # 8. 直播自動簽到系統（首句自動簽到 · 場次連簽 · 里程碑稱號 · 排行榜）
-        card_checkin, chkv = _make_tool_card(
-            "checkin",
-            "check",
-            "green",
-            "直播自動簽到與排行榜",
-            ACCENT_GREEN,
-            "觀眾本場首次發言自動簽到，記錄場次累積與連續簽到 (Streak)、自訂里程碑稱號並同步至觀眾檔案。",
-        )
-        chk_btn_row = QHBoxLayout()
-        chk_btn_row.setSpacing(8)
-        self.btn_checkin_mgr = QPushButton(" 管理與排行榜")
-        self.btn_checkin_mgr.setIcon(get_duotone_icon("crown", 15, "amber"))
-        self.btn_checkin_mgr.setIconSize(QSize(15, 15))
-        self.btn_checkin_mgr.setFixedHeight(38)
-        self.btn_checkin_mgr.clicked.connect(self.open_checkin_manager)
+        card_ft, ftv = _make_tool_card("fortune_shrine", "sparkle", "purple", "今日命運籤詩亭", TEXT_PRIMARY, "結合觀眾履歷的翻牌抽籤與籤庫")
+        ft_row = QHBoxLayout()
+        ft_row.setSpacing(6)
+        self.btn_fortune_mgr = _cfg_btn("籤庫設定", self.open_fortune_manager)
+        self.btn_fortune_obs = _act_btn("開啟籤詩亭", self.toggle_fortune_obs, PURPLE_BTN_STYLE, "play", "purple")
+        ft_row.addWidget(self.btn_fortune_mgr, 1)
+        ft_row.addWidget(self.btn_fortune_obs, 2)
+        ftv.addLayout(ft_row)
 
-        self.btn_checkin_obs = QPushButton(" 開啟簽到浮窗 (OBS)")
-        self.btn_checkin_obs.setIcon(get_duotone_icon("play", 15, "green"))
-        self.btn_checkin_obs.setIconSize(QSize(15, 15))
-        self.btn_checkin_obs.setFixedHeight(38)
-        self.btn_checkin_obs.setStyleSheet(SUCCESS_BTN_STYLE)
-        self.btn_checkin_obs.clicked.connect(self.toggle_checkin_obs)
-        chk_btn_row.addWidget(self.btn_checkin_mgr, 1)
-        chk_btn_row.addWidget(self.btn_checkin_obs, 1)
-        chkv.addLayout(chk_btn_row)
+        card_ls, lsv = _make_tool_card("lightstick_sea", "music", "cyan", "歌回應援手燈海", TEXT_PRIMARY, "自訂應援詞・隨歌回節拍揮舞")
+        ls_row = QHBoxLayout()
+        ls_row.setSpacing(6)
+        self.btn_lightstick_mgr = _cfg_btn("偵測詞", self.open_lightstick_manager)
+        self.btn_lightstick_obs = _act_btn("開啟手燈海", self.toggle_lightstick_obs, CYAN_BTN_STYLE, "play", "cyan")
+        ls_row.addWidget(self.btn_lightstick_mgr, 1)
+        ls_row.addWidget(self.btn_lightstick_obs, 2)
+        lsv.addLayout(ls_row)
 
-        # 9. 幸運轉盤與 SC 扭蛋系統（佔比自訂 · 單抽轉盤 · 多連抽十連揭曉 · 斗內動畫播畢自動開轉）
-        card_wheel, whv = _make_tool_card(
-            "wheel",
-            "sparkle",
-            "purple",
-            "幸運轉盤與 SC 扭蛋",
-            ACCENT_PURPLE,
-            "自訂選項佔比與扇形顏色、多組轉盤方案、不放回抽獎、多連抽十連揭曉，並支援斗內動畫播畢自動淡入開轉。",
-        )
-        wh_btn_row = QHBoxLayout()
-        wh_btn_row.setSpacing(8)
-        self.btn_wheel_mgr = QPushButton(" 管理與轉盤設定")
-        self.btn_wheel_mgr.setIcon(get_duotone_icon("settings", 15, "slate"))
-        self.btn_wheel_mgr.setIconSize(QSize(15, 15))
-        self.btn_wheel_mgr.setFixedHeight(38)
-        self.btn_wheel_mgr.clicked.connect(self.open_wheel_manager)
+        # === 社群紀念 (6) ===
+        card_checkin, chkv = _make_tool_card("checkin", "check", "green", "直播自動簽到", TEXT_PRIMARY, "首句自動簽到・連簽與里程碑榜")
+        chk_row = QHBoxLayout()
+        chk_row.setSpacing(6)
+        self.btn_checkin_mgr = _cfg_btn("排行榜", self.open_checkin_manager, "crown", "amber")
+        self.btn_checkin_obs = _act_btn("開啟簽到窗", self.toggle_checkin_obs, SUCCESS_BTN_STYLE, "play", "green")
+        chk_row.addWidget(self.btn_checkin_mgr, 1)
+        chk_row.addWidget(self.btn_checkin_obs, 2)
+        chkv.addLayout(chk_row)
 
-        self.btn_wheel_obs = QPushButton(" 開啟轉盤浮窗 (OBS)")
-        self.btn_wheel_obs.setIcon(get_duotone_icon("play", 15, "purple"))
-        self.btn_wheel_obs.setIconSize(QSize(15, 15))
-        self.btn_wheel_obs.setFixedHeight(38)
-        self.btn_wheel_obs.setStyleSheet(PURPLE_BTN_STYLE)
-        self.btn_wheel_obs.clicked.connect(self.toggle_wheel_obs)
-        wh_btn_row.addWidget(self.btn_wheel_mgr, 1)
-        wh_btn_row.addWidget(self.btn_wheel_obs, 1)
-        whv.addLayout(wh_btn_row)
+        card_terra, trv = _make_tool_card("terrarium", "palette", "green", "觀眾共創生態瓶", TEXT_PRIMARY, "互動共創花園・匯出典藏紀念畫")
+        tr_row = QHBoxLayout()
+        tr_row.setSpacing(6)
+        self.btn_terrarium_mgr = _cfg_btn("管理匯出", self.open_terrarium_manager)
+        self.btn_terrarium_obs = _act_btn("開啟生態瓶", self.toggle_terrarium_obs, SUCCESS_BTN_STYLE, "play", "green")
+        tr_row.addWidget(self.btn_terrarium_mgr, 1)
+        tr_row.addWidget(self.btn_terrarium_obs, 2)
+        trv.addLayout(tr_row)
 
-        # 10. 《實況日報》頭版海報產生器
-        card_news, nsv = _make_tool_card(
-            "newspaper",
-            "edit",
-            "amber",
-            "《實況日報》頭版產生器",
-            ACCENT_YELLOW,
-            "自動彙整本場發言峰值、流行關鍵字、名言金句、簽到與 SC 讀者來信，一鍵排版成和紙／純白／深夜報紙頭版海報。",
-        )
-        ns_btn_row = QHBoxLayout()
-        ns_btn_row.setSpacing(8)
-        self.btn_newspaper_demo = QPushButton(" 快速示範號")
-        self.btn_newspaper_demo.setIcon(get_duotone_icon("sparkle", 15, "slate"))
-        self.btn_newspaper_demo.setIconSize(QSize(15, 15))
-        self.btn_newspaper_demo.setFixedHeight(38)
-        self.btn_newspaper_demo.clicked.connect(lambda: self.open_stream_newspaper(demo=True))
+        card_tc, tcv = _make_tool_card("time_capsule", "calendar", "amber", "觀眾時光膠囊", TEXT_PRIMARY, "跨場次火漆信封・重返自動拆封")
+        tc_row = QHBoxLayout()
+        tc_row.setSpacing(6)
+        self.btn_time_capsule_mgr = _cfg_btn("檔案室", self.open_time_capsule_manager)
+        self.btn_time_capsule_obs = _act_btn("開啟膠囊窗", self.toggle_time_capsule_obs, AMBER_BTN_STYLE, "play", "amber")
+        tc_row.addWidget(self.btn_time_capsule_mgr, 1)
+        tc_row.addWidget(self.btn_time_capsule_obs, 2)
+        tcv.addLayout(tc_row)
 
-        self.btn_newspaper_open = QPushButton(" 開啟頭版產生器")
-        self.btn_newspaper_open.setIcon(get_duotone_icon("play", 15, "amber"))
-        self.btn_newspaper_open.setIconSize(QSize(15, 15))
-        self.btn_newspaper_open.setFixedHeight(38)
-        self.btn_newspaper_open.setStyleSheet(AMBER_BTN_STYLE)
-        self.btn_newspaper_open.clicked.connect(lambda: self.open_stream_newspaper(demo=False))
-        ns_btn_row.addWidget(self.btn_newspaper_demo, 1)
-        ns_btn_row.addWidget(self.btn_newspaper_open, 1)
-        nsv.addLayout(ns_btn_row)
+        card_pc, pcv = _make_tool_card("postcard_mailbox", "chat", "blue", "觀眾明信片信箱", TEXT_PRIMARY, "審核制投稿・郵戳展示與蓋章已讀")
+        pc_row = QHBoxLayout()
+        pc_row.setSpacing(6)
+        self.btn_postcard_mgr = _cfg_btn("審核信箱", self.open_postcard_manager)
+        self.btn_postcard_obs = _act_btn("開啟明信片", self.toggle_postcard_obs, PRIMARY_BTN_STYLE, "play", "blue")
+        pc_row.addWidget(self.btn_postcard_mgr, 1)
+        pc_row.addWidget(self.btn_postcard_obs, 2)
+        pcv.addLayout(pc_row)
 
-        # 11. 直播情緒心電圖與自動精華時間軸
-        card_vibe, vbv = _make_tool_card(
-            "vibe",
-            "revenue",
-            "cyan",
-            "直播情緒心電圖與精華時間軸",
-            ACCENT_CYAN,
-            "即時偵測聊天室刷頻與爆笑／神回／感人天氣，繪製墨線心電圖浮窗，自動記錄爆點 VOD 書籤並一鍵複製 YouTube 時間軸。",
-        )
-        vb_btn_row = QHBoxLayout()
-        vb_btn_row.setSpacing(8)
-        self.btn_vibe_mgr = QPushButton(" 精華書籤與設定")
-        self.btn_vibe_mgr.setIcon(get_duotone_icon("settings", 15, "slate"))
-        self.btn_vibe_mgr.setIconSize(QSize(15, 15))
-        self.btn_vibe_mgr.setFixedHeight(38)
-        self.btn_vibe_mgr.clicked.connect(self.open_vibe_manager)
+        card_news, nsv = _make_tool_card("newspaper", "edit", "amber", "《實況日報》", TEXT_PRIMARY, "一鍵排版下播頭版紀念報紙海報")
+        ns_row = QHBoxLayout()
+        ns_row.setSpacing(6)
+        self.btn_newspaper_demo = _cfg_btn("示範號", lambda: self.open_stream_newspaper(demo=True), "sparkle", "slate")
+        self.btn_newspaper_open = _act_btn("開啟產生器", lambda: self.open_stream_newspaper(demo=False), AMBER_BTN_STYLE, "play", "amber")
+        ns_row.addWidget(self.btn_newspaper_demo, 1)
+        ns_row.addWidget(self.btn_newspaper_open, 2)
+        nsv.addLayout(ns_row)
 
-        self.btn_vibe_obs = QPushButton(" 開啟情緒浮窗 (OBS)")
-        self.btn_vibe_obs.setIcon(get_duotone_icon("play", 15, "cyan"))
-        self.btn_vibe_obs.setIconSize(QSize(15, 15))
-        self.btn_vibe_obs.setFixedHeight(38)
-        self.btn_vibe_obs.setStyleSheet(CYAN_BTN_STYLE)
-        self.btn_vibe_obs.clicked.connect(self.toggle_vibe_obs)
-        vb_btn_row.addWidget(self.btn_vibe_mgr, 1)
-        vb_btn_row.addWidget(self.btn_vibe_obs, 1)
-        vbv.addLayout(vb_btn_row)
-
-        # 12. 觀眾共創生態瓶與紀念畫作
-        card_terra, trv = _make_tool_card(
-            "terrarium",
-            "palette",
-            "green",
-            "觀眾共創生態瓶與紀念畫作",
-            ACCENT_GREEN,
-            "觀眾簽到、輸入 !種花 或斗內會即時種出搖曳水墨嫩芽、莫蘭迪茶花、星燈與金箔紙鶴，下播可一鍵匯出 1200×840 典藏畫作。",
-        )
-        tr_btn_row = QHBoxLayout()
-        tr_btn_row.setSpacing(8)
-        self.btn_terrarium_mgr = QPushButton(" 管理與匯出畫作")
-        self.btn_terrarium_mgr.setIcon(get_duotone_icon("settings", 15, "slate"))
-        self.btn_terrarium_mgr.setIconSize(QSize(15, 15))
-        self.btn_terrarium_mgr.setFixedHeight(38)
-        self.btn_terrarium_mgr.clicked.connect(self.open_terrarium_manager)
-
-        self.btn_terrarium_obs = QPushButton(" 開啟生態瓶 (OBS)")
-        self.btn_terrarium_obs.setIcon(get_duotone_icon("play", 15, "green"))
-        self.btn_terrarium_obs.setIconSize(QSize(15, 15))
-        self.btn_terrarium_obs.setFixedHeight(38)
-        self.btn_terrarium_obs.setStyleSheet(SUCCESS_BTN_STYLE)
-        self.btn_terrarium_obs.clicked.connect(self.toggle_terrarium_obs)
-        tr_btn_row.addWidget(self.btn_terrarium_mgr, 1)
-        tr_btn_row.addWidget(self.btn_terrarium_obs, 1)
-        trv.addLayout(tr_btn_row)
-
-        # 13. 聊天室共鬥魔王 / SC 競標點歌台
-        card_raid, rdv = _make_tool_card(
-            "raid_auction",
-            "crown",
-            "purple",
-            "聊天室共鬥魔王 / SC 競標台",
-            ACCENT_PURPLE,
-            "雙模式實況互動浮窗：發 !應援 集體討伐魔王、SC 暴擊與 MVP 結算，或開啟限時防偷塔 SC 競標點歌台。",
-        )
-        rd_btn_row = QHBoxLayout()
-        rd_btn_row.setSpacing(8)
-        self.btn_raid_mgr = QPushButton(" 魔王 / 競標控制")
-        self.btn_raid_mgr.setIcon(get_duotone_icon("settings", 15, "slate"))
-        self.btn_raid_mgr.setIconSize(QSize(15, 15))
-        self.btn_raid_mgr.setFixedHeight(38)
-        self.btn_raid_mgr.clicked.connect(self.open_raid_manager)
-
-        self.btn_raid_obs = QPushButton(" 開啟對決浮窗 (OBS)")
-        self.btn_raid_obs.setIcon(get_duotone_icon("play", 15, "purple"))
-        self.btn_raid_obs.setIconSize(QSize(15, 15))
-        self.btn_raid_obs.setFixedHeight(38)
-        self.btn_raid_obs.setStyleSheet(PURPLE_BTN_STYLE)
-        self.btn_raid_obs.clicked.connect(self.toggle_raid_obs)
-        rd_btn_row.addWidget(self.btn_raid_mgr, 1)
-        rd_btn_row.addWidget(self.btn_raid_obs, 1)
-        rdv.addLayout(rd_btn_row)
-
-        # 14. 歌回「真實節拍」觀眾應援手燈海
-        card_ls, lsv = _make_tool_card(
-            "lightstick_sea",
-            "music",
-            "cyan",
-            "歌回應援手燈海（節拍連動）",
-            ACCENT_CYAN,
-            "可自由設定聊天室應援偵測詞與燈色；觀眾刷詞或貼圖即點亮專屬手燈，並隨歌回即時音頻頻譜節拍一起揮舞與發射星光浪潮。",
-        )
-        ls_btn_row = QHBoxLayout()
-        ls_btn_row.setSpacing(8)
-        self.btn_lightstick_mgr = QPushButton(" 偵測詞與舞台設定")
-        self.btn_lightstick_mgr.setIcon(get_duotone_icon("settings", 15, "slate"))
-        self.btn_lightstick_mgr.setIconSize(QSize(15, 15))
-        self.btn_lightstick_mgr.setFixedHeight(38)
-        self.btn_lightstick_mgr.clicked.connect(self.open_lightstick_manager)
-
-        self.btn_lightstick_obs = QPushButton(" 開啟手燈海 (OBS)")
-        self.btn_lightstick_obs.setIcon(get_duotone_icon("play", 15, "cyan"))
-        self.btn_lightstick_obs.setIconSize(QSize(15, 15))
-        self.btn_lightstick_obs.setFixedHeight(38)
-        self.btn_lightstick_obs.setStyleSheet(CYAN_BTN_STYLE)
-        self.btn_lightstick_obs.clicked.connect(self.toggle_lightstick_obs)
-        ls_btn_row.addWidget(self.btn_lightstick_mgr, 1)
-        ls_btn_row.addWidget(self.btn_lightstick_obs, 1)
-        lsv.addLayout(ls_btn_row)
-
-        # 15. 觀眾「時光膠囊」火漆信封
-        card_tc, tcv = _make_tool_card(
-            "time_capsule",
-            "calendar",
-            "amber",
-            "觀眾時光膠囊（火漆信封）",
-            ACCENT_YELLOW,
-            "觀眾輸入 !膠囊 30天 留言即可封存進資料庫；到期後只要該觀眾再次進台講第一句話，OBS 即自動拆封火漆信封播報。",
-        )
-        tc_btn_row = QHBoxLayout()
-        tc_btn_row.setSpacing(8)
-        self.btn_time_capsule_mgr = QPushButton(" 膠囊檔案室與設定")
-        self.btn_time_capsule_mgr.setIcon(get_duotone_icon("settings", 15, "slate"))
-        self.btn_time_capsule_mgr.setIconSize(QSize(15, 15))
-        self.btn_time_capsule_mgr.setFixedHeight(38)
-        self.btn_time_capsule_mgr.clicked.connect(self.open_time_capsule_manager)
-
-        self.btn_time_capsule_obs = QPushButton(" 開啟時光膠囊 (OBS)")
-        self.btn_time_capsule_obs.setIcon(get_duotone_icon("play", 15, "amber"))
-        self.btn_time_capsule_obs.setIconSize(QSize(15, 15))
-        self.btn_time_capsule_obs.setFixedHeight(38)
-        self.btn_time_capsule_obs.setStyleSheet(AMBER_BTN_STYLE)
-        self.btn_time_capsule_obs.clicked.connect(self.toggle_time_capsule_obs)
-        tc_btn_row.addWidget(self.btn_time_capsule_mgr, 1)
-        tc_btn_row.addWidget(self.btn_time_capsule_obs, 1)
-        tcv.addLayout(tc_btn_row)
-
-        # 16. 深夜電台「觀眾明信片信箱」
-        card_pc, pcv = _make_tool_card(
-            "postcard_mailbox",
-            "chat",
-            "blue",
-            "深夜電台觀眾明信片信箱",
-            ACCENT_BLUE,
-            "審核制投稿信箱：!投稿 或 SC 先進後台待讀清單，主播挑選抽出展示於 OBS（附齒孔郵票與郵戳），唸完一鍵蓋章已讀。",
-        )
-        pc_btn_row = QHBoxLayout()
-        pc_btn_row.setSpacing(8)
-        self.btn_postcard_mgr = QPushButton(" 開啟審核信箱")
-        self.btn_postcard_mgr.setIcon(get_duotone_icon("settings", 15, "slate"))
-        self.btn_postcard_mgr.setIconSize(QSize(15, 15))
-        self.btn_postcard_mgr.setFixedHeight(38)
-        self.btn_postcard_mgr.clicked.connect(self.open_postcard_manager)
-
-        self.btn_postcard_obs = QPushButton(" 開啟明信片 (OBS)")
-        self.btn_postcard_obs.setIcon(get_duotone_icon("play", 15, "blue"))
-        self.btn_postcard_obs.setIconSize(QSize(15, 15))
-        self.btn_postcard_obs.setFixedHeight(38)
-        self.btn_postcard_obs.setStyleSheet(PRIMARY_BTN_STYLE)
-        self.btn_postcard_obs.clicked.connect(self.toggle_postcard_obs)
-        pc_btn_row.addWidget(self.btn_postcard_mgr, 1)
-        pc_btn_row.addWidget(self.btn_postcard_obs, 1)
-        pcv.addLayout(pc_btn_row)
-
-        # 17. 今日命運籤詩亭（結合觀眾履歷）
-        card_ft, ftv = _make_tool_card(
-            "fortune_shrine",
-            "sparkle",
-            "purple",
-            "今日命運籤詩亭（版畫翻牌）",
-            ACCENT_PURPLE,
-            "聊天室輸入 !抽籤 抽出結合觀眾陪伴場次與連簽紀錄的專屬運勢與宜忌，SC 自動贈金箔特等籤，並支援自訂台梗籤庫。",
-        )
-        ft_btn_row = QHBoxLayout()
-        ft_btn_row.setSpacing(8)
-        self.btn_fortune_mgr = QPushButton(" 籤庫與設定")
-        self.btn_fortune_mgr.setIcon(get_duotone_icon("settings", 15, "slate"))
-        self.btn_fortune_mgr.setIconSize(QSize(15, 15))
-        self.btn_fortune_mgr.setFixedHeight(38)
-        self.btn_fortune_mgr.clicked.connect(self.open_fortune_manager)
-
-        self.btn_fortune_obs = QPushButton(" 開啟籤詩亭 (OBS)")
-        self.btn_fortune_obs.setIcon(get_duotone_icon("play", 15, "purple"))
-        self.btn_fortune_obs.setIconSize(QSize(15, 15))
-        self.btn_fortune_obs.setFixedHeight(38)
-        self.btn_fortune_obs.setStyleSheet(PURPLE_BTN_STYLE)
-        self.btn_fortune_obs.clicked.connect(self.toggle_fortune_obs)
-        ft_btn_row.addWidget(self.btn_fortune_mgr, 1)
-        ft_btn_row.addWidget(self.btn_fortune_obs, 1)
-        ftv.addLayout(ft_btn_row)
+        card_bak, bv = _make_tool_card("backup", "download", "blue", "自動備份與還原", TEXT_PRIMARY, "定時備份觀眾、歌庫與個人設定")
+        bak_row = QHBoxLayout()
+        bak_row.setSpacing(6)
+        self.btn_bak_now = _cfg_btn("立即備份", self.run_manual_backup, "download", "green")
+        self.btn_bak_mgr = _act_btn("備份管理", self.open_backup_manager_dialog, PRIMARY_BTN_STYLE, "settings", "blue")
+        bak_row.addWidget(self.btn_bak_now, 1)
+        bak_row.addWidget(self.btn_bak_mgr, 2)
+        bv.addLayout(bak_row)
 
         self.tools_grid.setColumnStretch(0, 1)
         self.tools_grid.setColumnStretch(1, 1)
@@ -2242,7 +2019,7 @@ class SCApp(QWidget):
         self.tools_empty_hint = make_card_frame()
         eh_v = QVBoxLayout(self.tools_empty_hint)
         eh_v.setContentsMargins(24, 34, 24, 34)
-        eh_lbl = QLabel("目前所有實況小工具皆已隱藏，請點右上角「自訂顯示工具」重新勾選顯示。")
+        eh_lbl = QLabel("目前此分類沒有顯示中的工具，請切換分類或點右上角「自訂顯示」勾選。")
         eh_lbl.setAlignment(Qt.AlignCenter)
         eh_lbl.setStyleSheet(f"font-size: 13px; color: {TEXT_SUB};")
         eh_v.addWidget(eh_lbl)
@@ -2250,6 +2027,7 @@ class SCApp(QWidget):
 
         tools_scroll = QScrollArea()
         tools_scroll.setWidgetResizable(True)
+        tools_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         tools_scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
         tools_inner = QWidget()
         tools_inner.setStyleSheet("background: transparent;")
@@ -2264,6 +2042,38 @@ class SCApp(QWidget):
         self._normalize_tools_layout()
         self._rebuild_tools_grid()
         return page
+
+    def _set_tools_category(self, cat_key: str) -> None:
+        self._active_tools_category = cat_key if cat_key in ("all", "core", "interactive", "community") else "all"
+        self._rebuild_tools_grid()
+
+    def _refresh_tools_category_pills(self) -> None:
+        if not hasattr(self, "_tools_cat_btns"):
+            return
+        hidden_set = set(self.tools_hidden)
+        all_vis = [tid for tid in self.tools_order if tid in self._tool_cards and tid not in hidden_set]
+        for cat_key, cat_label in TOOLS_CATEGORY_TABS:
+            btn = self._tools_cat_btns.get(cat_key)
+            if btn is None:
+                continue
+            cnt = len(all_vis) if cat_key == "all" else sum(1 for tid in all_vis if TOOL_CATEGORY_MAP.get(tid) == cat_key)
+            btn.setText(f"{cat_label} ({cnt})")
+            is_sel = (cat_key == getattr(self, "_active_tools_category", "all"))
+            if is_sel:
+                qss = (
+                    f"QPushButton {{ background-color: {BG_ELEVATED}; color: {TEXT_PRIMARY}; "
+                    f"border: 1px solid {ACCENT_BLUE}; border-radius: 0px; font-weight: bold; "
+                    "padding: 0px 14px; font-size: 12px; }}"
+                )
+            else:
+                qss = (
+                    f"QPushButton {{ background-color: {BG_CRUST}; color: {TEXT_SUB}; "
+                    f"border: 1px solid {BORDER_SUBTLE}; border-radius: 0px; "
+                    "padding: 0px 14px; font-size: 12px; }} "
+                    f"QPushButton:hover {{ border-color: {ACCENT_BLUE}; color: {TEXT_PRIMARY}; }}"
+                )
+            btn.setProperty("_ytsc_dark_qss", qss)
+            btn.setStyleSheet(remap_stylesheet_for_theme(qss))
 
     def _normalize_tools_layout(self) -> None:
         valid = set(DEFAULT_TOOLS_ORDER)
@@ -2285,20 +2095,28 @@ class SCApp(QWidget):
             self.tools_grid.takeAt(0)
 
         hidden_set = set(self.tools_hidden)
-        visible_ids = [tid for tid in self.tools_order if tid in self._tool_cards and tid not in hidden_set]
+        all_visible_ids = [tid for tid in self.tools_order if tid in self._tool_cards and tid not in hidden_set]
+        active_cat = getattr(self, "_active_tools_category", "all")
+        if active_cat == "all":
+            shown_ids = all_visible_ids
+        else:
+            shown_ids = [tid for tid in all_visible_ids if TOOL_CATEGORY_MAP.get(tid) == active_cat]
+
+        shown_set = set(shown_ids)
         for tid, card in self._tool_cards.items():
-            if tid in hidden_set:
+            if tid not in shown_set:
                 card.hide()
 
-        for idx, tid in enumerate(visible_ids):
+        for idx, tid in enumerate(shown_ids):
             card = self._tool_cards[tid]
             self.tools_grid.addWidget(card, idx // 2, idx % 2)
             card.show()
 
         if hasattr(self, "tools_empty_hint"):
-            self.tools_empty_hint.setVisible(len(visible_ids) == 0)
+            self.tools_empty_hint.setVisible(len(shown_ids) == 0)
         if hasattr(self, "btn_tools_customize"):
-            self.btn_tools_customize.setText(f" 自訂顯示工具 ({len(visible_ids)}/{len(self._tool_cards)})")
+            self.btn_tools_customize.setText(f" 自訂顯示 ({len(all_visible_ids)}/{len(self._tool_cards)})")
+        self._refresh_tools_category_pills()
 
     def _reorder_tool_card(self, src_id: str, dst_id: str) -> None:
         self._normalize_tools_layout()
@@ -4181,8 +3999,8 @@ class SCApp(QWidget):
             self._restore_window_pos("obs_chat", self.live_chat_window)
             self.live_chat_window.show()
             is_zh = self.current_lang == "zh"
-            self.btn_chat_obs.setText(" 關閉畫面聊天室" if is_zh else " Close OBS Chat")
-            self.btn_chat_obs.setIcon(get_duotone_icon("stop", 15, "rose"))
+            self.btn_chat_obs.setText(" 關閉浮窗" if is_zh else " Close OBS")
+            self.btn_chat_obs.setIcon(get_duotone_icon("stop", 14, "rose"))
             self.btn_chat_obs.setStyleSheet(STOP_BTN_STYLE)
             self.show_toast(f"已開啟浮窗｜OBS 視窗擷取請選：{self.live_chat_window.windowTitle()}")
 
@@ -4190,8 +4008,8 @@ class SCApp(QWidget):
         self._save_window_pos("obs_chat", self.live_chat_window)
         self.live_chat_window = None
         is_zh = self.current_lang == "zh"
-        self.btn_chat_obs.setText(" 開啟畫面聊天室 (OBS)" if is_zh else " Open OBS Chat")
-        self.btn_chat_obs.setIcon(get_duotone_icon("play", 15, "purple"))
+        self.btn_chat_obs.setText(" 開啟浮窗" if is_zh else " Open OBS")
+        self.btn_chat_obs.setIcon(get_duotone_icon("play", 14, "purple"))
         self.btn_chat_obs.setStyleSheet(PURPLE_BTN_STYLE)
 
     def toggle_monitor_chat_window(self) -> None:
@@ -4203,8 +4021,8 @@ class SCApp(QWidget):
             self._restore_window_pos("monitor_chat", self.monitor_chat_window)
             self.monitor_chat_window.show()
             is_zh = self.current_lang == "zh"
-            self.btn_monitor_chat.setText(" 關閉實況主監看聊天室" if is_zh else " Close Streamer Monitor Chat")
-            self.btn_monitor_chat.setIcon(get_duotone_icon("stop", 15, "rose"))
+            self.btn_monitor_chat.setText(" 關監看" if is_zh else " Close")
+            self.btn_monitor_chat.setIcon(get_duotone_icon("stop", 14, "rose"))
             self.btn_monitor_chat.setStyleSheet(STOP_BTN_STYLE)
             self.show_toast("已開啟監看聊天室")
 
@@ -4212,11 +4030,9 @@ class SCApp(QWidget):
         self._save_window_pos("monitor_chat", self.monitor_chat_window)
         self.monitor_chat_window = None
         is_zh = self.current_lang == "zh"
-        self.btn_monitor_chat.setText(
-            " 開啟實況主監看聊天室（含觀眾資訊）" if is_zh else " Open Streamer Monitor Chat"
-        )
-        self.btn_monitor_chat.setIcon(get_duotone_icon("audience", 15, "blue"))
-        self.btn_monitor_chat.setStyleSheet(PRIMARY_BTN_STYLE)
+        self.btn_monitor_chat.setText(" 監看" if is_zh else " Monitor")
+        self.btn_monitor_chat.setIcon(get_duotone_icon("audience", 14, "blue"))
+        self.btn_monitor_chat.setStyleSheet("")
 
     def open_wheel_manager(self) -> None:
         if self.wheel_window is None or not self.wheel_window.isVisible():
@@ -4818,13 +4634,11 @@ class SCApp(QWidget):
             self.btn_wheel_mgr.setText(" 管理與轉盤設定" if is_zh else " Manage Wheel")
             if not (self.wheel_obs_window and self.wheel_obs_window.isVisible()):
                 self.btn_wheel_obs.setText(" 開啟轉盤浮窗 (OBS)" if is_zh else " Open Wheel (OBS)")
-        self.btn_chat_settings.setText(" 畫面外觀設定" if is_zh else " OBS Appearance")
+        self.btn_chat_settings.setText(" 設定" if is_zh else " Settings")
         if not (self.live_chat_window and self.live_chat_window.isVisible()):
-            self.btn_chat_obs.setText(" 開啟畫面聊天室 (OBS)" if is_zh else " Open OBS Chat")
+            self.btn_chat_obs.setText(" 開啟浮窗" if is_zh else " Open OBS")
         if not (self.monitor_chat_window and self.monitor_chat_window.isVisible()):
-            self.btn_monitor_chat.setText(
-                " 開啟實況主監看聊天室（含觀眾資訊）" if is_zh else " Open Streamer Monitor Chat"
-            )
+            self.btn_monitor_chat.setText(" 監看" if is_zh else " Monitor")
 
         self.audience_search_input.setPlaceholderText(
             "搜尋觀眾名稱或備註..." if is_zh else "Search viewer name or remark..."
