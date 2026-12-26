@@ -2088,6 +2088,7 @@ class AudienceDatabase:
             "msg_count": 0,
             "total_twd": 0,
             "first_seen": "",
+            "avatar_url": "",
             "is_member": False,
             "member_months": 0,
             "tags_list": [],
@@ -2138,6 +2139,7 @@ class AudienceDatabase:
                 out["msg_count"] = int(v["msg_count"] or 0)
                 out["total_twd"] = int(v["total_twd"] or 0)
                 out["first_seen"] = str(v["first_seen"] or "")
+                out["avatar_url"] = str(v["avatar_url"] or "")
                 out["is_member"] = bool(v["is_member"])
                 out["member_months"] = int(v["member_months"] or 0)
                 out["tags_list"] = parse_viewer_tags(v["tags"] or "")

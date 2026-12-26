@@ -11,6 +11,7 @@ import math
 import os
 import random
 import re
+import threading
 import time
 from typing import Dict, List, Optional, Tuple
 
@@ -23,6 +24,7 @@ from PyQt5.QtGui import (
     QPainter,
     QPainterPath,
     QPen,
+    QPixmap,
     QPolygonF,
 )
 from PyQt5.QtWidgets import (
@@ -65,14 +67,25 @@ from theme import (
     make_card_frame,
     remap_stylesheet_for_theme,
 )
-from utils import format_display_name
+from utils import BoundedLRUCache, format_display_name, get_http_session
+
+_FORTUNE_AVATAR_CACHE = BoundedLRUCache(maxsize=256)
+_FORTUNE_AVATAR_PENDING = set()
+
+_TIER_SUB_EN = {
+    "特大吉": "SUPREME LUCK",
+    "大吉": "GREAT FORTUNE",
+    "中吉": "GOOD FORTUNE",
+    "小吉": "MODEST LUCK",
+    "末吉": "RISING LUCK",
+}
 
 FORTUNE_TIERS: List[Tuple[str, str, str]] = [
-    ("特大吉", "#b5862b", "#fff5d6"),
-    ("大吉", "#a8383b", "#fce8e8"),
-    ("中吉", "#386655", "#e4f2ec"),
-    ("小吉", "#3b5d85", "#e5eef7"),
-    ("末吉", "#6d597a", "#f0eaf5"),
+    ("特大吉", "#b28124", "#fff4d1"),
+    ("大吉", "#a83234", "#fde6e6"),
+    ("中吉", "#2b614d", "#e3f2ec"),
+    ("小吉", "#2f537c", "#e4eef8"),
+    ("末吉", "#624b75", "#efe9f6"),
 ]
 
 DEFAULT_FORTUNE_DECK: List[dict] = [
@@ -154,6 +167,7 @@ class FortuneShrineEngine(QObject):
     queue_updated = pyqtSignal()
     history_updated = pyqtSignal()
     config_changed = pyqtSignal()
+    avatar_ready = pyqtSignal(str, bytes)
 
     def __init__(self, main_app):
         super().__init__(main_app if isinstance(main_app, QObject) else None)
@@ -163,11 +177,49 @@ class FortuneShrineEngine(QObject):
         self.recent_draws: List[dict] = []
         self._drawn_viewers_session = set()
         self._seq = 0
+        self.avatar_ready.connect(self._on_avatar_bytes)
 
     def cfg(self) -> dict:
         return get_fortune_cfg(self.main_app)
 
-    def _build_history_note(self, viewer_key: str, is_member: bool = False, is_golden: bool = False) -> str:
+    def _on_avatar_bytes(self, url: str, data: bytes) -> None:
+        _FORTUNE_AVATAR_PENDING.discard(url)
+        if not data:
+            return
+        pix = QPixmap()
+        if pix.loadFromData(data) and not pix.isNull():
+            _FORTUNE_AVATAR_CACHE.set(url, pix)
+            self.queue_updated.emit()
+
+    def _ensure_avatar_loaded(self, url: str) -> None:
+        u = str(url or "").strip()
+        if not u or not u.startswith(("http://", "https://")):
+            return
+        if _FORTUNE_AVATAR_CACHE.get(u) is not None or u in _FORTUNE_AVATAR_PENDING:
+            return
+        _FORTUNE_AVATAR_PENDING.add(u)
+
+        def _worker():
+            raw = b""
+            try:
+                dl_url = re.sub(r"=s\d+-c", "=s128-c", u)
+                resp = get_http_session().get(dl_url, timeout=6)
+                if resp.status_code == 200 and resp.content:
+                    raw = resp.content
+                else:
+                    resp2 = get_http_session().get(u, timeout=6)
+                    if resp2.status_code == 200 and resp2.content:
+                        raw = resp2.content
+            except Exception:
+                raw = b""
+            try:
+                self.avatar_ready.emit(u, raw)
+            except RuntimeError:
+                _FORTUNE_AVATAR_PENDING.discard(u)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _lookup_history_and_avatar(self, viewer_key: str, is_member: bool = False, is_golden: bool = False) -> Tuple[str, str]:
         db = getattr(self.main_app, "audience_db", None)
         info = None
         if db is not None and viewer_key:
@@ -177,30 +229,32 @@ class FortuneShrineEngine(QObject):
                 info = None
 
         parts: List[str] = []
+        db_avatar = ""
         if info and info.get("found"):
+            db_avatar = str(info.get("avatar_url") or "")
             sess = int(info.get("total_sessions", 0) or 0)
             msgs = int(info.get("msg_count", 0) or 0)
             streak = int(info.get("current_streak", 0) or 0)
             mem = bool(is_member or info.get("is_member", False))
             if sess <= 1:
-                parts.append("初遇星光・第 1 場邂逅")
+                parts.append("初遇星光・第 1 場")
             else:
                 parts.append(f"陪伴本台第 {sess} 場")
             if streak >= 2:
                 parts.append(f"連簽 {streak} 場")
             elif msgs >= 10:
-                parts.append(f"累積 {msgs} 則留言")
+                parts.append(f"累積 {msgs} 則發言")
             if mem:
                 parts.append("會員氣場加持")
         else:
             if is_member:
-                parts.append("頻道會員專屬氣場加持")
+                parts.append("頻道會員氣場加持")
             else:
                 parts.append("今晚限定邂逅籤")
 
         if is_golden:
             parts.append("SC 金箔特等祈願")
-        return " · ".join(parts)
+        return " · ".join(parts), db_avatar
 
     def draw_for_viewer(
         self,
@@ -209,6 +263,7 @@ class FortuneShrineEngine(QObject):
         is_member: bool = False,
         is_golden: bool = False,
         force_preview: bool = False,
+        avatar_url: str = "",
     ) -> dict:
         cfg = self.cfg()
         deck = cfg.get("custom_deck") or DEFAULT_FORTUNE_DECK
@@ -230,18 +285,23 @@ class FortuneShrineEngine(QObject):
         self._seq += 1
         disp_s = max(3, min(25, int(cfg.get("display_seconds", 7) or 7)))
         tier = "特大吉" if is_golden else str(chosen.get("tier", "大吉"))
-        note = self._build_history_note(viewer_key, is_member=is_member, is_golden=is_golden)
+        note, db_avatar = self._lookup_history_and_avatar(viewer_key, is_member=is_member, is_golden=is_golden)
+        final_avatar = str(avatar_url or "").strip() or db_avatar
+        if final_avatar:
+            self._ensure_avatar_loaded(final_avatar)
 
         draw = {
             "seq": self._seq,
             "slip_no": slip_no,
             "viewer_key": str(viewer_key or display_name),
             "display_name": format_display_name(str(display_name or "觀眾")),
+            "avatar_url": final_avatar,
             "tier": tier,
             "verse": str(chosen.get("verse", "")),
             "do": str(chosen.get("do", "")),
             "dont": str(chosen.get("dont", "")),
             "history_note": note,
+            "is_member": bool(is_member),
             "is_golden": bool(is_golden),
             "date_str": datetime.now().strftime("%Y.%m.%d"),
             "display_seconds": float(disp_s),
@@ -261,7 +321,14 @@ class FortuneShrineEngine(QObject):
         self.queue_updated.emit()
         return draw
 
-    def handle_chat_message(self, viewer_key: str, display_name: str, message: str, is_member: bool = False) -> bool:
+    def handle_chat_message(
+        self,
+        viewer_key: str,
+        display_name: str,
+        message: str,
+        is_member: bool = False,
+        avatar_url: str = "",
+    ) -> bool:
         cfg = self.cfg()
         if not cfg.get("enabled", True):
             return False
@@ -271,14 +338,14 @@ class FortuneShrineEngine(QObject):
         if cfg.get("once_per_session", True) and vkey in self._drawn_viewers_session:
             return False
         self._drawn_viewers_session.add(vkey)
-        self.draw_for_viewer(vkey, display_name, is_member=is_member, is_golden=False)
+        self.draw_for_viewer(vkey, display_name, is_member=is_member, is_golden=False, avatar_url=avatar_url)
         return True
 
-    def handle_donation(self, display_name: str) -> None:
+    def handle_donation(self, display_name: str, avatar_url: str = "") -> None:
         cfg = self.cfg()
         if not cfg.get("enabled", True) or not cfg.get("sc_golden_fortune", True):
             return
-        self.draw_for_viewer(f"sc_{display_name}", display_name, is_member=True, is_golden=True)
+        self.draw_for_viewer(f"sc_{display_name}", display_name, is_member=True, is_golden=True, avatar_url=avatar_url)
 
     def reset_session_draws(self) -> None:
         self._drawn_viewers_session.clear()
@@ -298,33 +365,99 @@ class FortuneShrineEngine(QObject):
             self.queue_updated.emit()
 
 
+def _draw_circular_avatar(
+    p: QPainter,
+    center: QPointF,
+    radius: float,
+    avatar_pix: Optional[QPixmap],
+    display_name: str,
+    ring_hex: str,
+    is_golden: bool,
+    font_family: str,
+) -> None:
+    p.save()
+    rc = QColor(ring_hex)
+    if not rc.isValid():
+        rc = QColor("#a83234")
+    box = QRectF(center.x() - radius, center.y() - radius, radius * 2.0, radius * 2.0)
+
+    # 柔和頭像接觸投影
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(0, 0, 0, 32))
+    p.drawEllipse(center + QPointF(0.0, 1.8), radius + 1.5, radius + 1.5)
+
+    # 圓形裁切繪製真實觀眾頭像（或高質感首字徽章）
+    clip = QPainterPath()
+    clip.addEllipse(box)
+    p.save()
+    p.setClipPath(clip)
+    if avatar_pix is not None and not avatar_pix.isNull():
+        scaled = avatar_pix.scaled(
+            int(math.ceil(radius * 2.0)),
+            int(math.ceil(radius * 2.0)),
+            Qt.KeepAspectRatioByExpanding,
+            Qt.SmoothTransformation,
+        )
+        sx = (scaled.width() - box.width()) * 0.5
+        sy = (scaled.height() - box.height()) * 0.5
+        p.drawPixmap(box, scaled, QRectF(sx, sy, box.width(), box.height()))
+    else:
+        bg_grad = QLinearGradient(box.topLeft(), box.bottomRight())
+        bg_grad.setColorAt(0.0, rc.lighter(128))
+        bg_grad.setColorAt(1.0, rc.darker(118))
+        p.setBrush(bg_grad)
+        p.setPen(Qt.NoPen)
+        p.drawRect(box)
+        ch = (display_name or "觀").strip()[:1].upper()
+        p.setPen(QColor("#fffaf0"))
+        p.setFont(QFont(font_family, max(11, int(radius * 0.78)), QFont.Bold))
+        p.drawText(box, Qt.AlignCenter, ch)
+    p.restore()
+
+    # 雙層金屬邊框環
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(QColor("#ffffff"), 2.0))
+    p.drawEllipse(center, radius, radius)
+    p.setPen(QPen(QColor("#d4a23a" if is_golden else ring_hex), 1.8))
+    p.drawEllipse(center, radius + 1.4, radius + 1.4)
+    p.restore()
+
+
 def _draw_woodblock_back(p: QPainter, r: QRectF, accent_hex: str, bg_hex: str, is_golden: bool, font_family: str) -> None:
-    ac = QColor("#b8892c" if is_golden else accent_hex)
-    bg = QColor("#24201b" if is_golden else "#1d222b")
-    p.setPen(QPen(ac, 2.0))
+    ac = QColor("#d9b159" if is_golden else "#d8c7a3")
+    bg = QColor("#211c14" if is_golden else "#19202b")
+    p.setPen(QPen(ac, 2.2))
     p.setBrush(bg)
     p.drawRect(r)
 
     inner = r.adjusted(10, 10, -10, -10)
-    p.setPen(QPen(ac, 1.0))
+    p.setPen(QPen(ac, 1.1))
     p.setBrush(Qt.NoBrush)
     p.drawRect(inner)
     p.drawRect(inner.adjusted(5, 5, -5, -5))
 
-    # 版畫幾何菱形星紋
     cx, cy = r.center().x(), r.center().y()
-    for rad in (46.0, 32.0):
+    # 古典羅盤星芒背紋
+    p.setPen(QPen(QColor(ac.red(), ac.green(), ac.blue(), 110), 1.0))
+    p.drawEllipse(QPointF(cx, cy), 56.0, 56.0)
+    p.drawEllipse(QPointF(cx, cy), 46.0, 46.0)
+    for rad in (62.0, 40.0):
         diamond = QPolygonF([
             QPointF(cx, cy - rad * 1.45),
-            QPointF(cx + rad * 0.9, cy),
+            QPointF(cx + rad * 0.85, cy),
             QPointF(cx, cy + rad * 1.45),
-            QPointF(cx - rad * 0.9, cy),
+            QPointF(cx - rad * 0.85, cy),
         ])
         p.drawPolygon(diamond)
 
+    # 中央反白字牌
+    plaque = QRectF(cx - 28, cy - 58, 56, 116)
+    p.setBrush(bg)
+    p.setPen(QPen(ac, 1.4))
+    p.drawRect(plaque)
     p.setPen(ac)
-    p.setFont(QFont(font_family, 13, QFont.Bold))
-    p.drawText(r, Qt.AlignCenter, "運\n勢\n籤\n詩")
+    p.setFont(QFont(font_family, 14, QFont.Bold))
+    p.drawText(plaque, Qt.AlignCenter, "今\n日\n運\n勢")
 
 
 def render_fortune_slip(
@@ -388,109 +521,168 @@ def render_fortune_slip(
     cy = rect.center().y() + slide_y
     p.translate(cx, cy)
     p.scale(scale_x, 1.0)
-    local_r = QRectF(-rect.width() * 0.5 + 14, -rect.height() * 0.5 + 14, rect.width() - 28, rect.height() - 28)
+    local_r = QRectF(-rect.width() * 0.5 + 12, -rect.height() * 0.5 + 12, rect.width() - 24, rect.height() - 24)
 
     if show_back:
         _draw_woodblock_back(p, local_r, tier_fg, bg_hex, is_golden, font_family)
         p.restore()
         return
 
-    # 正面：版畫神籤紙卡
-    card_bg = "#faf5e6" if is_golden else bg_hex
-    card_bd = "#c49a3f" if is_golden else bd_hex
-    card_acc = "#b5862b" if is_golden else tier_fg
+    # 正面：高辨識度版畫神籤紙卡
+    card_bg = "#fbf5e4" if is_golden else bg_hex
+    card_bd = "#c49639" if is_golden else bd_hex
+    card_acc = "#a87920" if is_golden else tier_fg
     draw_jp_card_frame(p, local_r, frame_style=frame_style, bg_color=card_bg, bg_alpha=int(bg_op * 2.55), border_color=card_bd, accent_color=card_acc)
 
-    inner = local_r.adjusted(12, 12, -12, -12)
-    p.setPen(QPen(QColor(card_acc if is_golden else card_bd), 1.2 if is_golden else 0.9))
+    inner = local_r.adjusted(10, 10, -10, -10)
+    p.setPen(QPen(QColor(card_acc if is_golden else card_bd), 1.3 if is_golden else 1.0))
     p.setBrush(Qt.NoBrush)
     p.drawRect(inner)
 
-    sc = max(0.75, min(1.3, inner.height() / 490.0))
+    sc = max(0.75, min(1.3, inner.height() / 500.0))
 
-    # 頂部神籤編號與亭名
+    # 1. 頂部高對比實心色帶（一眼辨識是命運籤詩與番號）
+    ribbon_h = 30.0 * sc
+    ribbon_r = QRectF(inner.left(), inner.top(), inner.width(), ribbon_h)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(card_acc))
+    p.drawRect(ribbon_r)
+
     slip_no = int(draw.get("slip_no", 7) or 7)
-    top_label = f"第 {slip_no:02d} 番  ·  {shrine_title}"
-    if is_golden:
-        top_label = f"★ 金箔特等  ·  第 {slip_no:02d} 番"
-    p.setPen(QColor(card_acc))
-    p.setFont(QFont(font_family, max(8, int(9 * sc)), QFont.Bold))
-    p.drawText(QRectF(inner.left() + 14, inner.top() + 12 * sc, inner.width() - 28, 22 * sc), Qt.AlignCenter, top_label)
+    top_label = f"★ 金箔特等祈願  ·  第 {slip_no:02d} 番" if is_golden else f"第 {slip_no:02d} 番  ·  {shrine_title}"
+    p.setPen(QColor("#fffaf0"))
+    p.setFont(QFont(font_family, max(9, int(9.8 * sc)), QFont.Bold))
+    p.drawText(ribbon_r, Qt.AlignCenter, top_label)
 
-    # 觀眾名
+    # 2. 觀眾身分區：左方圓形頭像 ＋ 右方粗體觀眾名與履歷副標
+    id_top = ribbon_r.bottom() + 14.0 * sc
+    av_r = 22.0 * sc
+    av_c = QPointF(inner.left() + 18.0 + av_r, id_top + av_r)
+    av_url = str(draw.get("avatar_url") or "").strip()
+    av_pix = _FORTUNE_AVATAR_CACHE.get(av_url) if av_url else None
+    disp_name = str(draw.get("display_name", "觀眾"))
+    _draw_circular_avatar(p, av_c, av_r, av_pix, disp_name, card_acc, is_golden, font_family)
+
+    tx_x = av_c.x() + av_r + 12.0
+    tx_w = inner.right() - 16.0 - tx_x
     p.setPen(QColor(txt_hex))
-    p.setFont(QFont(font_family, max(11, int(13 * sc)), QFont.Bold))
-    p.drawText(QRectF(inner.left() + 14, inner.top() + 36 * sc, inner.width() - 28, 28 * sc), Qt.AlignCenter, f"{draw.get('display_name', '觀眾')} 之運勢")
+    nf = QFont(font_family, max(12, int(13.5 * sc)), QFont.Bold)
+    p.setFont(nf)
+    fm_n = p.fontMetrics()
+    p.drawText(
+        QRectF(tx_x, id_top + 1.0 * sc, tx_w, 24.0 * sc),
+        Qt.AlignLeft | Qt.AlignVCenter,
+        fm_n.elidedText(disp_name, Qt.ElideRight, int(tx_w)),
+    )
 
-    # 中央印章式吉凶主視覺
-    seal_r = 46.0 * sc
-    seal_c = QPointF(inner.center().x(), inner.top() + 124 * sc)
-    p.setPen(QPen(QColor(tier_fg), 2.2))
-    p.setBrush(QColor(tier_bg))
-    p.drawEllipse(seal_c, seal_r, seal_r)
-    p.setPen(QPen(QColor(tier_fg), 0.9))
+    p.setPen(QColor(card_acc))
+    hf = QFont(font_family, max(8, int(8.8 * sc)), QFont.Bold)
+    p.setFont(hf)
+    fm_h = p.fontMetrics()
+    hist_txt = str(draw.get("history_note", "") or "今日限定運勢籤")
+    p.drawText(
+        QRectF(tx_x, id_top + 25.0 * sc, tx_w, 20.0 * sc),
+        Qt.AlignLeft | Qt.AlignVCenter,
+        fm_h.elidedText(hist_txt, Qt.ElideRight, int(tx_w)),
+    )
+
+    # 3. 高對比吉凶大印牌（手機小螢幕也一眼看懂抽到什麼吉！）
+    hero_top = id_top + av_r * 2.0 + 14.0 * sc
+    hero_h = 84.0 * sc
+    hero_r = QRectF(inner.left() + 16.0, hero_top, inner.width() - 32.0, hero_h)
+
+    hero_grad = QLinearGradient(hero_r.topLeft(), hero_r.bottomRight())
+    tc = QColor(tier_fg)
+    hero_grad.setColorAt(0.0, tc.lighter(112))
+    hero_grad.setColorAt(0.5, tc)
+    hero_grad.setColorAt(1.0, tc.darker(118))
+    p.setPen(QPen(QColor("#e8ca7a" if is_golden else tc.darker(130)), 1.6))
+    p.setBrush(hero_grad)
+    p.drawRoundedRect(hero_r, 4.0, 4.0)
+
+    # 印牌內細金/白框線
     p.setBrush(Qt.NoBrush)
-    p.drawEllipse(seal_c, seal_r - 5.0 * sc, seal_r - 5.0 * sc)
+    p.setPen(QPen(QColor(255, 250, 238, 130), 0.9))
+    p.drawRoundedRect(hero_r.adjusted(4.5, 4.5, -4.5, -4.5), 2.5, 2.5)
 
-    p.setPen(QColor(tier_fg))
-    tier_font_sz = max(14, int((17 if len(tier) >= 3 else 23) * sc))
+    # 印牌大字
+    p.setPen(QColor("#fffaf0"))
+    tier_font_sz = max(20, int((25 if len(tier) >= 3 else 30) * sc))
     p.setFont(QFont(font_family, tier_font_sz, QFont.Bold))
-    p.drawText(QRectF(seal_c.x() - seal_r, seal_c.y() - seal_r, seal_r * 2, seal_r * 2), Qt.AlignCenter, tier)
+    p.drawText(hero_r.adjusted(8, 4 * sc, -8, -22 * sc), Qt.AlignCenter, tier)
+
+    # 印牌英文副標
+    sub_en = _TIER_SUB_EN.get(tier, "FORTUNE SLIP")
+    p.setPen(QColor(255, 245, 220, 210))
+    p.setFont(QFont(font_family, max(7, int(8.2 * sc)), QFont.Bold))
+    p.drawText(hero_r.adjusted(8, hero_h - 24 * sc, -8, -5 * sc), Qt.AlignCenter, f"──  {sub_en}  ──")
 
     # 金箔掃光微效（僅特等籤）
     if is_golden and flip_progress >= 1.0:
         shimmer_t = ((elapsed - 1.05) % 2.4) / 2.4
         sx = inner.left() + inner.width() * shimmer_t
-        sg = QLinearGradient(sx - 35, inner.top(), sx + 35, inner.bottom())
+        sg = QLinearGradient(sx - 36, inner.top(), sx + 36, inner.bottom())
         sg.setColorAt(0.0, QColor(255, 245, 200, 0))
-        sg.setColorAt(0.5, QColor(255, 245, 200, 58))
+        sg.setColorAt(0.5, QColor(255, 245, 200, 62))
         sg.setColorAt(1.0, QColor(255, 245, 200, 0))
         p.setPen(Qt.NoPen)
         p.setBrush(sg)
         p.drawRect(inner)
 
-    # 細線
-    sep1_y = inner.top() + 188 * sc
-    p.setPen(QPen(QColor(card_bd), 0.9))
-    p.drawLine(QPointF(inner.left() + 24, sep1_y), QPointF(inner.right() - 24, sep1_y))
+    # 4. 籤詩正文閱讀框（加粗加深、字體放大更好閱讀）
+    verse_top = hero_r.bottom() + 14.0 * sc
+    box_top = inner.bottom() - 122.0 * sc
+    verse_h = max(72.0 * sc, box_top - verse_top - 12.0 * sc)
+    verse_box = QRectF(inner.left() + 16.0, verse_top, inner.width() - 32.0, verse_h)
+    v_bg = QColor(txt_hex)
+    v_bg.setAlpha(10)
+    p.setPen(QPen(QColor(card_bd), 0.85))
+    p.setBrush(v_bg)
+    p.drawRect(verse_box)
 
-    # 籤詩正文
-    verse_r = QRectF(inner.left() + 24, sep1_y + 12 * sc, inner.width() - 48, 112 * sc)
     p.setPen(QColor(txt_hex))
-    p.setFont(QFont(font_family, max(10, int(11 * sc))))
-    p.drawText(verse_r, Qt.AlignHCenter | Qt.AlignVCenter | Qt.TextWordWrap, str(draw.get("verse", "")))
+    p.setFont(QFont(font_family, max(11, int(12.2 * sc)), QFont.DemiBold))
+    p.drawText(
+        verse_box.adjusted(14, 10, -14, -10),
+        Qt.AlignHCenter | Qt.AlignVCenter | Qt.TextWordWrap,
+        f"「{str(draw.get('verse', '')).strip()}」",
+    )
 
-    # 宜 / 忌 雙欄小卡
-    box_top = inner.bottom() - 142 * sc
-    box_h = 68 * sc
-    half_w = (inner.width() - 44) * 0.5
-    do_r = QRectF(inner.left() + 18, box_top, half_w, box_h)
-    dont_r = QRectF(do_r.right() + 8, box_top, half_w, box_h)
+    # 5. 宜 / 忌 雙欄（實心色標＋清楚深色內文）
+    box_h = 76.0 * sc
+    half_w = (inner.width() - 40.0) * 0.5
+    do_r = QRectF(inner.left() + 16.0, box_top, half_w, box_h)
+    dont_r = QRectF(do_r.right() + 8.0, box_top, half_w, box_h)
 
     for br, label, col_hex, content in (
-        (do_r, "宜", "#346952", str(draw.get("do", ""))),
-        (dont_r, "忌", "#9c3b40", str(draw.get("dont", ""))),
+        (do_r, "今日宜", "#2a634b", str(draw.get("do", ""))),
+        (dont_r, "今日忌", "#a13339", str(draw.get("dont", ""))),
     ):
         bc = QColor(col_hex)
-        p.setPen(QPen(QColor(bc.red(), bc.green(), bc.blue(), 110), 1.0))
-        p.setBrush(QColor(bc.red(), bc.green(), bc.blue(), 16))
-        p.drawRect(br)
-        p.setPen(bc)
-        p.setFont(QFont(font_family, max(8, int(9 * sc)), QFont.Bold))
-        p.drawText(br.adjusted(6, 5, -6, -br.height() + 24 * sc), Qt.AlignCenter, label)
+        p.setPen(QPen(QColor(bc.red(), bc.green(), bc.blue(), 135), 1.1))
+        p.setBrush(QColor(bc.red(), bc.green(), bc.blue(), 18))
+        p.drawRoundedRect(br, 3.0, 3.0)
+
+        tag_r = QRectF(br.left(), br.top(), br.width(), 22.0 * sc)
+        p.setPen(Qt.NoPen)
+        p.setBrush(bc)
+        p.drawRect(tag_r)
+        p.setPen(QColor("#ffffff"))
+        p.setFont(QFont(font_family, max(8, int(8.8 * sc)), QFont.Bold))
+        p.drawText(tag_r, Qt.AlignCenter, label)
+
         p.setPen(QColor(txt_hex))
-        p.setFont(QFont(font_family, max(8, int(9 * sc))))
+        p.setFont(QFont(font_family, max(9, int(10.0 * sc)), QFont.DemiBold))
         p.drawText(br.adjusted(8, 24 * sc, -8, -4), Qt.AlignCenter | Qt.TextWordWrap, content)
 
-    # 底部觀眾履歷專屬註記
-    hist_r = QRectF(inner.left() + 16, inner.bottom() - 60 * sc, inner.width() - 32, 32 * sc)
-    p.setPen(QColor(card_acc))
-    p.setFont(QFont(font_family, max(8, int(9 * sc)), QFont.Bold))
-    p.drawText(hist_r, Qt.AlignCenter | Qt.TextWordWrap, str(draw.get("history_note", "")))
-
+    # 6. 底部落款日期列
     p.setPen(QColor(mut_hex))
-    p.setFont(QFont(font_family, max(7, int(8 * sc))))
-    p.drawText(QRectF(inner.left() + 16, inner.bottom() - 26 * sc, inner.width() - 32, 18 * sc), Qt.AlignCenter, f"{draw.get('date_str', '')}  ·  YTSC OMIKUJI")
+    p.setFont(QFont(font_family, max(8, int(8.5 * sc))))
+    p.drawText(
+        QRectF(inner.left() + 16, inner.bottom() - 32 * sc, inner.width() - 32, 24 * sc),
+        Qt.AlignCenter,
+        f"{draw.get('date_str', '')}  ·  YTSC OMIKUJI",
+    )
 
     p.restore()
 

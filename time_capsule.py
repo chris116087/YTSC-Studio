@@ -310,60 +310,144 @@ def _ease_out_cubic(t: float) -> float:
 
 
 def _draw_wax_seal(p: QPainter, center: QPointF, radius: float, wax_hex: str, gold_hex: str, crack_t: float = 0.0) -> None:
+    """高質感立體浮雕火漆封蠟：柔順自然融蠟邊緣 ＋ 內凹壓印深井 ＋ 浮雕星月徽章"""
     p.save()
     p.translate(center)
     wax = QColor(wax_hex)
+    if not wax.isValid():
+        wax = QColor("#9e3338")
     gold = QColor(gold_hex)
+    if not gold.isValid():
+        gold = QColor("#e5c589")
 
-    # 蠟封外緣微有機波浪感（多點圓）
-    path = QPainterPath()
-    steps = 28
+    # 1. 平滑柔順的液態融蠟外緣（96 點低頻有機自然隆起，絕無鋸齒疙瘩）
+    outer = QPainterPath()
+    steps = 96
     for i in range(steps + 1):
         ang = (i / steps) * math.tau
-        wobble = 1.0 + 0.045 * math.sin(ang * 5.0 + 0.7) + 0.025 * math.cos(ang * 9.0)
+        # 柔和自然的融蠟流動感（低頻雙諧波）
+        wobble = (
+            1.0
+            + 0.042 * math.sin(ang * 2.0 + 0.55)
+            + 0.028 * math.cos(ang * 3.0 - 0.9)
+            + 0.012 * math.sin(ang * 5.0 + 1.2)
+        )
         rx = math.cos(ang) * radius * wobble
         ry = math.sin(ang) * radius * wobble
         if i == 0:
-            path.moveTo(rx, ry)
+            outer.moveTo(rx, ry)
         else:
-            path.lineTo(rx, ry)
-    path.closeSubpath()
+            outer.lineTo(rx, ry)
+    outer.closeSubpath()
 
-    # 投影
+    # 2. 兩層柔和紙面接觸陰影（遠柔影＋近緊影）
     p.setPen(Qt.NoPen)
-    p.setBrush(QColor(0, 0, 0, 68))
+    for dx, dy, sc_s, alpha_s in ((1.8, 3.0, 1.03, 34), (0.8, 1.5, 1.01, 56)):
+        p.save()
+        p.translate(dx, dy)
+        p.scale(sc_s, sc_s)
+        p.setBrush(QColor(24, 16, 14, alpha_s))
+        p.drawPath(outer)
+        p.restore()
+
+    # 3. 隆起外緣融蠟本體（左上方柔光＋右下方天鵝絨深陰影）
+    outer_grad = QRadialGradient(QPointF(-radius * 0.30, -radius * 0.32), radius * 1.45)
+    outer_grad.setColorAt(0.0, wax.lighter(132))
+    outer_grad.setColorAt(0.45, wax)
+    outer_grad.setColorAt(0.82, wax.darker(126))
+    outer_grad.setColorAt(1.0, wax.darker(162))
+    p.setBrush(outer_grad)
+    p.setPen(QPen(wax.darker(170), 0.75))
+    p.drawPath(outer)
+
+    # 左上融蠟隆起高光弧（真實蠟質柔光反射）
+    rim_r = radius * 0.86
+    p.setBrush(Qt.NoBrush)
+    hl_c = QColor(255, 244, 232, 82)
+    p.setPen(QPen(hl_c, max(1.2, radius * 0.085), Qt.SolidLine, Qt.RoundCap))
+    p.drawArc(QRectF(-rim_r, -rim_r, rim_r * 2.0, rim_r * 2.0), 108 * 16, 62 * 16)
+
+    # 4. 壓印內凹圓井（真正 3D 凹槽感：上左暗槽影＋下右受光內緣）
+    well_r = radius * 0.73
+    well_grad = QLinearGradient(QPointF(-well_r, -well_r), QPointF(well_r, well_r))
+    well_grad.setColorAt(0.0, wax.darker(138))
+    well_grad.setColorAt(0.50, wax.darker(106))
+    well_grad.setColorAt(1.0, wax.lighter(114))
+    p.setPen(Qt.NoPen)
+    p.setBrush(well_grad)
+    p.drawEllipse(QPointF(0.0, 0.0), well_r, well_r)
+
+    # 內凹井邊雙向斜角線
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(wax.darker(175), max(1.0, radius * 0.055)))
+    p.drawArc(QRectF(-well_r, -well_r, well_r * 2.0, well_r * 2.0), 45 * 16, 180 * 16)
+    p.setPen(QPen(wax.lighter(138), max(0.85, radius * 0.045)))
+    p.drawArc(QRectF(-well_r, -well_r, well_r * 2.0, well_r * 2.0), 225 * 16, 180 * 16)
+
+    # 5. 古典細珠金環（內縮一圈，低調細緻）
+    ring_r = radius * 0.62
+    gold_soft = QColor(gold)
+    gold_soft.setAlpha(205)
+    p.setPen(QPen(gold_soft, max(0.75, radius * 0.032)))
+    p.drawEllipse(QPointF(0.0, 0.0), ring_r, ring_r)
+
+    # 6. 浮雕星月徽章（雙層壓印陰影＋柔金浮雕，取代生硬線條）
+    star = QPainterPath()
+    r_maj = radius * 0.42
+    r_min = radius * 0.11
+    for i in range(8):
+        ang = (i / 8.0) * math.tau - math.pi * 0.5
+        rr = r_maj if (i % 2 == 0) else r_min
+        pt = QPointF(math.cos(ang) * rr, math.sin(ang) * rr)
+        if i == 0:
+            star.moveTo(pt)
+        else:
+            star.lineTo(pt)
+    star.closeSubpath()
+
+    # 四角細短星芒
+    diag = QPainterPath()
+    r_diag = radius * 0.24
+    r_dmin = radius * 0.065
+    for i in range(8):
+        ang = (i / 8.0) * math.tau - math.pi * 0.25
+        rr = r_diag if (i % 2 == 0) else r_dmin
+        pt = QPointF(math.cos(ang) * rr, math.sin(ang) * rr)
+        if i == 0:
+            diag.moveTo(pt)
+        else:
+            diag.lineTo(pt)
+    diag.closeSubpath()
+
+    emblem = star.united(diag)
+
+    # 浮雕底部微暗投影
     p.save()
-    p.translate(1.5, 2.5)
-    p.drawPath(path)
+    p.translate(0.75, 0.95)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(wax.darker(190).red(), wax.darker(190).green(), wax.darker(190).blue(), 165))
+    p.drawPath(emblem)
     p.restore()
 
-    # 火漆立體漸層
-    rg = QRadialGradient(QPointF(-radius * 0.25, -radius * 0.28), radius * 1.25)
-    rg.setColorAt(0.0, wax.lighter(135))
-    rg.setColorAt(0.55, wax)
-    rg.setColorAt(1.0, wax.darker(145))
-    p.setBrush(rg)
-    p.setPen(QPen(wax.darker(155), 1.1))
-    p.drawPath(path)
+    # 浮雕燙金本體
+    emb_grad = QLinearGradient(QPointF(-r_maj, -r_maj), QPointF(r_maj, r_maj))
+    emb_grad.setColorAt(0.0, QColor(gold).lighter(118))
+    emb_grad.setColorAt(0.55, gold)
+    emb_grad.setColorAt(1.0, QColor(gold).darker(122))
+    p.setBrush(emb_grad)
+    p.setPen(Qt.NoPen)
+    p.drawPath(emblem)
 
-    # 內凹金環
-    p.setBrush(Qt.NoBrush)
-    p.setPen(QPen(gold, 1.35))
-    p.drawEllipse(QPointF(0, 0), radius * 0.70, radius * 0.70)
+    # 中心微型珍珠凸點
+    p.setBrush(QColor(255, 250, 232, 215))
+    p.drawEllipse(QPointF(0.0, 0.0), max(1.2, radius * 0.065), max(1.2, radius * 0.065))
 
-    # 中央極簡沙漏／星印記
-    p.setPen(QPen(gold, 1.25))
-    s = radius * 0.34
-    p.drawLine(QPointF(-s, -s), QPointF(s, -s))
-    p.drawLine(QPointF(-s, s), QPointF(s, s))
-    p.drawLine(QPointF(-s * 0.85, -s), QPointF(s * 0.85, s))
-    p.drawLine(QPointF(s * 0.85, -s), QPointF(-s * 0.85, s))
-
-    # 拆封裂光
+    # 7. 拆封瞬間金粉裂光
     if crack_t > 0.02:
-        p.setPen(QPen(QColor(255, 244, 200, int(235 * min(1.0, crack_t * 1.5))), 1.8))
-        p.drawLine(QPointF(-radius * 0.75 * crack_t, -radius * 0.2), QPointF(radius * 0.8 * crack_t, radius * 0.25))
-        p.drawLine(QPointF(0, -radius * 0.65 * crack_t), QPointF(-radius * 0.25 * crack_t, radius * 0.55 * crack_t))
+        ca = int(240 * min(1.0, crack_t * 1.4))
+        p.setPen(QPen(QColor(255, 245, 205, ca), 1.5, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(-radius * 0.68 * crack_t, -radius * 0.16), QPointF(radius * 0.72 * crack_t, radius * 0.20))
+        p.drawLine(QPointF(radius * 0.05, -radius * 0.58 * crack_t), QPointF(-radius * 0.18 * crack_t, radius * 0.52 * crack_t))
 
     p.restore()
 

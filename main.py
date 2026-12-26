@@ -3410,7 +3410,7 @@ class SCApp(QWidget):
 
         # 餵入 v1.1 四大創意互動引擎：歌回應援手燈海、觀眾時光膠囊、深夜明信片信箱、今日命運籤詩亭
         _chat_plat = str(data.get("platform", "YouTube") or "YouTube")
-        _chat_avatar = str(data.get("avatar_url", "") or "")
+        _chat_avatar = str(data.get("avatar") or data.get("avatar_url") or "")
         _has_emote = bool("[[EMOJI:" in _chat_txt or data.get("emotes"))
         if getattr(self, "lightstick_engine", None) is not None:
             self.lightstick_engine.handle_chat_message(vkey, _chat_disp, _chat_txt, is_member=_chat_mem, has_emote=_has_emote)
@@ -3419,7 +3419,7 @@ class SCApp(QWidget):
         if getattr(self, "postcard_engine", None) is not None:
             self.postcard_engine.handle_chat_message(vkey, _chat_disp, _chat_txt)
         if getattr(self, "fortune_engine", None) is not None:
-            self.fortune_engine.handle_chat_message(vkey, _chat_disp, _chat_txt, is_member=_chat_mem)
+            self.fortune_engine.handle_chat_message(vkey, _chat_disp, _chat_txt, is_member=_chat_mem, avatar_url=_chat_avatar)
 
         # 修復 v0.6 嚴重 Bug：無論停留在哪個分頁，每一則訊息都正確觸發關鍵字計數！
         self.check_keyword_counter(data)
@@ -6366,7 +6366,8 @@ class SCApp(QWidget):
         if getattr(self, "postcard_engine", None) is not None:
             self.postcard_engine.handle_donation(_don_name, _don_msg, raw_amount_str=str(card.get("raw_amount_str", "") or ""))
         if getattr(self, "fortune_engine", None) is not None:
-            self.fortune_engine.handle_donation(_don_name)
+            _don_avatar = str(card.get("avatar") or card.get("avatar_url") or "")
+            self.fortune_engine.handle_donation(_don_name, avatar_url=_don_avatar)
 
         self.is_refreshing_ui = True
         self.refresh_list_widget()

@@ -505,6 +505,9 @@ def _draw_single_lightstick(
     c = QColor(color_hex)
     if not c.isValid():
         c = QColor("#8ab4cf")
+    # 讓低飽和/偏暗色在舞台上也維持清透寶石光澤
+    h_hue, s_sat, l_lit, _ = c.getHsl()
+    vivid = QColor.fromHsl(h_hue if h_hue >= 0 else 210, min(255, max(145, s_sat)), min(215, max(145, l_lit)))
 
     p.save()
     p.setOpacity(alpha)
@@ -512,87 +515,160 @@ def _draw_single_lightstick(
     p.rotate(angle_deg)
     p.scale(scale, scale)
 
-    # 1. 柔和舞台光暈（隨節拍與連刷增強）
-    halo_r = 52.0 + glow_strength * 28.0
-    grad = QRadialGradient(QPointF(0.0, -50.0), halo_r)
-    g0 = QColor(c)
-    g0.setAlpha(int(min(235, 135 + glow_strength * 95)))
-    g1 = QColor(c)
-    g1.setAlpha(int(min(135, 48 + glow_strength * 55)))
-    g2 = QColor(c)
+    # 1. 收斂清透的長橢圓螢光光暈（貼合燈管，不糊成一團霧）
+    p.save()
+    p.scale(0.68, 1.35)
+    halo_r = 30.0 + glow_strength * 14.0
+    grad = QRadialGradient(QPointF(0.0, -40.0), halo_r)
+    g0 = QColor(vivid)
+    g0.setAlpha(int(min(185, 92 + glow_strength * 75)))
+    g1 = QColor(vivid)
+    g1.setAlpha(int(min(72, 26 + glow_strength * 34)))
+    g2 = QColor(vivid)
     g2.setAlpha(0)
     grad.setColorAt(0.0, g0)
     grad.setColorAt(0.45, g1)
     grad.setColorAt(1.0, g2)
     p.setPen(Qt.NoPen)
     p.setBrush(grad)
-    p.drawEllipse(QPointF(0.0, -50.0), halo_r, halo_r)
+    p.drawEllipse(QPointF(0.0, -40.0), halo_r, halo_r)
+    p.restore()
 
-    # VIP / 會員專屬外光環
-    if is_vip or is_member:
-        ring_c = QColor("#ffe29a" if is_vip else c)
-        ring_c.setAlpha(int(120 + glow_strength * 95))
-        p.setPen(QPen(ring_c, 1.3 if is_vip else 0.95))
-        p.setBrush(Qt.NoBrush)
-        rr = 14.5 + glow_strength * 5.0
-        p.drawEllipse(QPointF(0.0, -54.0), rr, rr * 1.45)
+    # 2. 纖細透明壓克力螢光棒本體（微錐形圓頂 KingBlade 比例）
+    wand_path = QPainterPath()
+    wand_path.moveTo(-4.3, -24.0)
+    wand_path.lineTo(-3.6, -82.0)
+    wand_path.quadTo(-3.6, -88.5, 0.0, -88.5)
+    wand_path.quadTo(3.6, -88.5, 3.6, -82.0)
+    wand_path.lineTo(4.3, -24.0)
+    wand_path.closeSubpath()
 
-    # 2. 燈管發光主體（圓角膠囊管）
-    tube_rect = QRectF(-6.2, -78.0, 12.4, 54.0)
-    tube_grad = QLinearGradient(tube_rect.left(), 0, tube_rect.right(), 0)
-    edge_c = QColor(c).darker(115)
-    core_c = QColor(255, 255, 255, 235)
-    tube_grad.setColorAt(0.0, edge_c)
-    tube_grad.setColorAt(0.32, c)
-    tube_grad.setColorAt(0.52, core_c)
-    tube_grad.setColorAt(0.74, c)
-    tube_grad.setColorAt(1.0, edge_c)
-    p.setPen(QPen(QColor(255, 255, 255, 165), 0.9))
+    # 外層壓克力寶石色漸層
+    tube_grad = QLinearGradient(-4.5, 0.0, 4.5, 0.0)
+    rim_c = QColor(vivid).darker(112)
+    rim_c.setAlpha(230)
+    mid_c = QColor(vivid)
+    mid_c.setAlpha(245)
+    core_c = QColor(255, 255, 255, 248)
+    tube_grad.setColorAt(0.0, rim_c)
+    tube_grad.setColorAt(0.24, mid_c)
+    tube_grad.setColorAt(0.50, core_c)
+    tube_grad.setColorAt(0.76, mid_c)
+    tube_grad.setColorAt(1.0, rim_c)
+    p.setPen(QPen(QColor(255, 255, 255, 130), 0.7))
     p.setBrush(tube_grad)
-    p.drawRoundedRect(tube_rect, 6.2, 6.2)
+    p.drawPath(wand_path)
 
-    # 燈頂星芒高光
+    # 內部白熾導光蕊（讓燈管有真實發光層次）
+    inner_core = QLinearGradient(0.0, -86.0, 0.0, -25.0)
+    inner_core.setColorAt(0.0, QColor(255, 255, 255, 245))
+    inner_core.setColorAt(0.65, QColor(255, 255, 255, 185))
+    inner_core.setColorAt(1.0, QColor(vivid.red(), vivid.green(), vivid.blue(), 120))
     p.setPen(Qt.NoPen)
-    p.setBrush(QColor(255, 255, 255, int(170 + glow_strength * 75)))
-    p.drawEllipse(QPointF(0.0, -71.0), 3.0, 3.0)
+    p.setBrush(inner_core)
+    p.drawRoundedRect(QRectF(-1.45, -85.0, 2.9, 59.0), 1.4, 1.4)
 
-    # 3. 金屬環頸與極簡握把
-    neck_c = QColor("#e6c781" if is_vip else "#d8dce3")
-    p.setBrush(neck_c)
-    p.drawRoundedRect(QRectF(-7.2, -25.0, 14.4, 5.2), 2.0, 2.0)
+    # 燈頂圓潤透明壓克力高光點（僅 VIP 才點綴精緻小星芒，一般手燈維持純粹俐落圓頂）
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(255, 255, 255, int(min(235, 155 + glow_strength * 75))))
+    p.drawEllipse(QPointF(0.0, -83.5), 2.1, 2.6)
 
-    grip_grad = QLinearGradient(-5.2, 0, 5.2, 0)
-    grip_grad.setColorAt(0.0, QColor("#2a2d34"))
-    grip_grad.setColorAt(0.5, QColor("#454a56"))
-    grip_grad.setColorAt(1.0, QColor("#21242b"))
+    if is_vip:
+        star_r = 5.2 + glow_strength * 3.8
+        star_c = QColor("#fff3c4")
+        star_c.setAlpha(int(min(240, 150 + glow_strength * 85)))
+        sp = QPainterPath()
+        cy_tip = -92.0
+        sp.moveTo(0.0, cy_tip - star_r)
+        sp.quadTo(0.0, cy_tip, star_r * 0.55, cy_tip)
+        sp.quadTo(0.0, cy_tip, 0.0, cy_tip + star_r)
+        sp.quadTo(0.0, cy_tip, -star_r * 0.55, cy_tip)
+        sp.quadTo(0.0, cy_tip, 0.0, cy_tip - star_r)
+        sp.closeSubpath()
+        p.setBrush(star_c)
+        p.drawPath(sp)
+
+    # 3. 珍珠銀／香檳金金屬環頸 ＋ 俐落白色流線握把（日系演唱會經典質感）
+    collar_grad = QLinearGradient(-5.2, 0, 5.2, 0)
+    if is_vip:
+        collar_grad.setColorAt(0.0, QColor("#b58d3c"))
+        collar_grad.setColorAt(0.45, QColor("#f7e3a6"))
+        collar_grad.setColorAt(1.0, QColor("#9e782e"))
+    else:
+        collar_grad.setColorAt(0.0, QColor("#9aa2b0"))
+        collar_grad.setColorAt(0.45, QColor("#eef2f7"))
+        collar_grad.setColorAt(1.0, QColor("#8a92a1"))
+    p.setPen(Qt.NoPen)
+    p.setBrush(collar_grad)
+    p.drawRoundedRect(QRectF(-5.1, -25.2, 10.2, 4.4), 1.6, 1.6)
+
+    # 纖細珍珠白握把
+    grip_grad = QLinearGradient(-3.8, 0, 3.8, 0)
+    grip_grad.setColorAt(0.0, QColor("#cfd4dc"))
+    grip_grad.setColorAt(0.42, QColor("#f5f7fa"))
+    grip_grad.setColorAt(1.0, QColor("#b8bec9"))
     p.setBrush(grip_grad)
-    p.setPen(QPen(QColor(255, 255, 255, 40), 0.7))
-    p.drawRoundedRect(QRectF(-5.2, -20.0, 10.4, 24.0), 3.2, 3.2)
+    p.setPen(QPen(QColor(80, 88, 102, 70), 0.6))
+    p.drawRoundedRect(QRectF(-3.7, -20.8, 7.4, 23.0), 3.0, 3.0)
+
+    # 握把小指示燈點
+    p.setPen(Qt.NoPen)
+    p.setBrush(vivid)
+    p.drawEllipse(QPointF(0.0, -14.0), 1.35, 1.35)
+
+    # 握把尾端細緻手腕繩環
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(QColor(225, 228, 235, 140), 0.9))
+    p.drawArc(QRectF(-2.6, 0.8, 5.2, 7.2), 180 * 16, 180 * 16)
 
     p.restore()
 
-    # 4. 觀眾名稱小標籤（水平不傾斜，清晰易讀）
-    if show_name and name:
-        p.save()
-        p.setOpacity(alpha * 0.95)
-        f = QFont(font_family, max(8, int(9 * scale)))
-        f.setBold(is_vip or is_member)
-        p.setFont(f)
-        fm = p.fontMetrics()
-        tw = fm.horizontalAdvance(name)
-        pill_w = min(96.0, tw + 12.0)
-        pill_h = fm.height() + 4.0
-        pr = QRectF(cx - pill_w * 0.5, base_y + 4.0 * scale, pill_w, pill_h)
-        bg = QColor("#121418")
-        bg.setAlpha(178)
-        bd = QColor(c)
-        bd.setAlpha(185 if is_vip else 135)
-        p.setBrush(bg)
-        p.setPen(QPen(bd, 0.95))
-        p.drawRoundedRect(pr, 3.0, 3.0)
-        p.setPen(QColor("#ffe8ad" if is_vip else "#f4f2ec"))
-        p.drawText(pr, Qt.AlignCenter, fm.elidedText(name, Qt.ElideRight, int(pill_w - 6)))
-        p.restore()
+
+def _draw_floating_viewer_name(
+    p: QPainter,
+    cx: float,
+    y_top: float,
+    name: str,
+    color_hex: str,
+    alpha: float,
+    scale: float,
+    is_vip: bool,
+    is_member: bool,
+    font_family: str,
+) -> None:
+    """無厚重黑框的極簡透明懸浮姓名（純淨細字＋柔和陰影＋同色微光小點）"""
+    if alpha <= 0.05 or not name:
+        return
+    p.save()
+    p.setOpacity(min(1.0, alpha * 0.96))
+    f = QFont(font_family, max(8, int(9.2 * scale)))
+    f.setBold(is_vip or is_member)
+    p.setFont(f)
+    fm = p.fontMetrics()
+    disp = fm.elidedText(name, Qt.ElideRight, int(86 * scale))
+    tw = fm.horizontalAdvance(disp)
+    dot_r = 2.4 * scale
+    gap = 4.5 * scale
+    total_w = dot_r * 2 + gap + tw
+    x0 = cx - total_w * 0.5
+    text_rect = QRectF(x0 + dot_r * 2 + gap, y_top, tw + 2.0, fm.height() + 2.0)
+
+    # 柔和暗陰影（無硬框，任何淺/深直播畫面皆清晰可辨）
+    for dx, dy, op in ((0.0, 1.2, 165), (0.0, 0.0, 110)):
+        p.setPen(QColor(10, 12, 18, op))
+        p.drawText(text_rect.translated(dx, dy), Qt.AlignLeft | Qt.AlignVCenter, disp)
+
+    # 前景色光點與文字
+    c = QColor(color_hex)
+    if not c.isValid():
+        c = QColor("#8ab4cf")
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor("#ffe29a") if is_vip else c)
+    p.drawEllipse(QPointF(x0 + dot_r, text_rect.center().y()), dot_r, dot_r)
+
+    p.setPen(QColor("#ffeeb8") if is_vip else QColor("#f5f7fb"))
+    p.drawText(text_rect, Qt.AlignLeft | Qt.AlignVCenter, disp)
+    p.restore()
 
 
 def render_lightstick_sea_scene(
@@ -625,34 +701,34 @@ def render_lightstick_sea_scene(
             accent_color=accent_color,
         )
     elif is_preview:
-        # 預覽框內給深邃演唱會夜空背景，方便看清楚發光效果
         bg = QLinearGradient(rect.left(), rect.top(), rect.left(), rect.bottom())
-        bg.setColorAt(0.0, QColor("#12151c"))
-        bg.setColorAt(1.0, QColor("#1b1e28"))
-        p.setPen(QPen(QColor("#333845"), 1.0))
+        bg.setColorAt(0.0, QColor("#10131a"))
+        bg.setColorAt(1.0, QColor("#181c26"))
+        p.setPen(QPen(QColor("#2c313d"), 1.0))
         p.setBrush(bg)
         p.drawRect(rect.adjusted(1, 1, -1, -1))
 
-    # 底部微弱舞台氛圍霧光（隨音樂節拍呼吸）
     w = rect.width()
     h = rect.height()
-    stage_glow = QLinearGradient(rect.left(), rect.bottom() - h * 0.42, rect.left(), rect.bottom())
-    ac = QColor(accent_color)
-    ac.setAlpha(0)
-    ac2 = QColor(accent_color)
-    ac2.setAlpha(int(18 + beat_energy * 42 + engine.wave_flash * 38))
-    stage_glow.setColorAt(0.0, ac)
-    stage_glow.setColorAt(1.0, ac2)
-    p.setPen(Qt.NoPen)
-    p.setBrush(stage_glow)
-    p.drawRect(QRectF(rect.left() + 8, rect.bottom() - h * 0.42, w - 16, h * 0.40))
+    # 極輕薄的舞台地平線微霧（僅在浪潮或強節拍時微微亮起）
+    if beat_energy > 0.1 or engine.wave_flash > 0.05 or is_preview:
+        stage_glow = QLinearGradient(rect.left(), rect.bottom() - h * 0.28, rect.left(), rect.bottom())
+        ac = QColor(accent_color)
+        ac.setAlpha(0)
+        ac2 = QColor(accent_color)
+        ac2.setAlpha(int(10 + beat_energy * 22 + engine.wave_flash * 26))
+        stage_glow.setColorAt(0.0, ac)
+        stage_glow.setColorAt(1.0, ac2)
+        p.setPen(Qt.NoPen)
+        p.setBrush(stage_glow)
+        p.drawRect(QRectF(rect.left() + 8, rect.bottom() - h * 0.28, w - 16, h * 0.26))
 
     # 浪潮掃光柱
     if engine.wave_x >= 0.0:
         wx = rect.left() + w * engine.wave_x
-        wg = QRadialGradient(QPointF(wx, rect.bottom() - h * 0.35), max(80.0, w * 0.16))
+        wg = QRadialGradient(QPointF(wx, rect.bottom() - h * 0.35), max(72.0, w * 0.14))
         wc = QColor("#fff3cf")
-        wc.setAlpha(int(75 * max(0.3, engine.wave_flash)))
+        wc.setAlpha(int(58 * max(0.25, engine.wave_flash)))
         wc0 = QColor("#fff3cf")
         wc0.setAlpha(0)
         wg.setColorAt(0.0, wc)
@@ -666,8 +742,7 @@ def render_lightstick_sea_scene(
     if not engine.sticks:
         if is_preview or not transparent_stage:
             p.setPen(QColor(str(cfg.get("muted_color", "#a8aeb8"))))
-            f = QFont(font_family, 10)
-            p.setFont(f)
+            p.setFont(QFont(font_family, 10))
             kws = parse_trigger_keywords(str(cfg.get("trigger_keywords", "")))
             hint_kw = " / ".join(kws[:4]) if kws else "!應援"
             p.drawText(rect, Qt.AlignCenter, f"聊天室輸入 {hint_kw} 即可點亮應援手燈")
@@ -675,7 +750,8 @@ def render_lightstick_sea_scene(
 
     # 依景深先畫後排 (row=0) 再畫前排 (row=1)
     ordered = sorted(engine.sticks, key=lambda s: (int(s.get("row", 1)), float(s.get("x_norm", 0.5))))
-    scale_fit = max(0.68, min(1.22, h / 230.0))
+    scale_fit = max(0.72, min(1.20, h / 225.0))
+    label_candidates = []
 
     for s in ordered:
         row = int(s.get("row", 1))
@@ -684,25 +760,23 @@ def render_lightstick_sea_scene(
         idle_age = now - float(s.get("last_cheer_t", now))
         fade_in = min(1.0, 0.25 + max(0.0, spawn_age) / 0.28)
         fade_out = 1.0 if idle_age <= stay_s else max(0.0, 1.0 - (idle_age - stay_s) / 1.2)
-        alpha = fade_in * fade_out * (0.76 if row == 0 else 1.0)
+        alpha = fade_in * fade_out * (0.72 if row == 0 else 1.0)
 
-        # 浪潮經過該支手燈時額外高舉與發光
         wave_boost = 0.0
         if engine.wave_x >= 0.0:
             dist = abs(engine.wave_x - x_norm)
             if dist < 0.16:
                 wave_boost = (1.0 - dist / 0.16) ** 2
 
-        glow = min(1.3, beat_energy * 0.85 + float(s.get("boost", 0.0)) * 0.65 + wave_boost * 0.85)
+        glow = min(1.25, beat_energy * 0.80 + float(s.get("boost", 0.0)) * 0.58 + wave_boost * 0.80)
         phase = float(s.get("phase", 0.0))
-        # 節拍左右擺動角度：隨節拍同步為主、保留些微個人自然延遲
-        sway_amp = 10.0 + beat_energy * 18.0 + float(s.get("boost", 0.0)) * 10.0 + wave_boost * 12.0
+        sway_amp = 9.0 + beat_energy * 16.0 + float(s.get("boost", 0.0)) * 9.0 + wave_boost * 10.0
         angle = math.sin(beat_phase + phase * 0.28) * sway_amp
-        pump = (beat_energy * 14.0 + float(s.get("boost", 0.0)) * 16.0 + wave_boost * 24.0) * scale_fit
+        pump = (beat_energy * 12.0 + float(s.get("boost", 0.0)) * 14.0 + wave_boost * 20.0) * scale_fit
 
-        cx = rect.left() + 34.0 + (w - 68.0) * x_norm
-        base_y = rect.bottom() - (58.0 if row == 0 else 36.0) * scale_fit
-        sc = (0.78 if row == 0 else 1.0) * scale_fit * (0.85 + 0.15 * fade_in)
+        cx = rect.left() + 44.0 + (w - 88.0) * x_norm
+        base_y = rect.bottom() - (56.0 if row == 0 else 34.0) * scale_fit
+        sc = (0.80 if row == 0 else 1.0) * scale_fit * (0.88 + 0.12 * fade_in)
 
         _draw_single_lightstick(
             p=p,
@@ -715,26 +789,68 @@ def render_lightstick_sea_scene(
             glow_strength=glow,
             alpha=alpha,
             name=str(s.get("display_name", "")),
-            show_name=(show_names and (row == 1 or len(engine.sticks) <= 14)),
+            show_name=False,
             is_member=bool(s.get("is_member", False)),
             is_vip=bool(s.get("is_vip", False)),
             font_family=font_family,
             text_color=text_color,
         )
 
-    # 繪製星光火花粒子
+        if show_names:
+            label_candidates.append({
+                "cx": cx,
+                "row": row,
+                "y_top": rect.bottom() - 22.0 * scale_fit,
+                "name": str(s.get("display_name", "")),
+                "color": str(s.get("color", "#8ab4cf")),
+                "alpha": alpha,
+                "scale": scale_fit,
+                "is_vip": bool(s.get("is_vip", False)),
+                "is_member": bool(s.get("is_member", False)),
+                "priority": (3 if s.get("is_vip") else 0) + (2 if row == 1 else 0) + (1 if s.get("is_member") else 0),
+                "last_cheer_t": float(s.get("last_cheer_t", 0.0)),
+            })
+
+    # 自動水平防重疊繪製觀眾名稱（高優先度先放，絕不互相撞疊）
+    if show_names and label_candidates:
+        label_candidates.sort(key=lambda c: (-c["priority"], -c["last_cheer_t"]))
+        placed_xs: List[Tuple[float, float]] = []
+        min_half = 46.0 * scale_fit
+        for lc in label_candidates:
+            lx = lc["cx"]
+            if any(not (lx + min_half < ox0 or lx - min_half > ox1) for ox0, ox1 in placed_xs):
+                continue
+            placed_xs.append((lx - min_half, lx + min_half))
+            _draw_floating_viewer_name(
+                p=p,
+                cx=lx,
+                y_top=lc["y_top"],
+                name=lc["name"],
+                color_hex=lc["color"],
+                alpha=lc["alpha"],
+                scale=lc["scale"],
+                is_vip=lc["is_vip"],
+                is_member=lc["is_member"],
+                font_family=font_family,
+            )
+
+    # 細緻星塵火花（精緻微光十字小星，非粗圓點）
     for pt in engine.particles:
         age = now - pt["born"]
         life = max(0.05, float(pt["life"]))
         pa = max(0.0, 1.0 - age / life)
         px = rect.left() + w * float(pt["x"])
         py = rect.top() + h * float(pt["y"])
-        sz = float(pt["size"]) * (0.6 + 0.4 * pa)
+        sz = max(1.0, float(pt["size"]) * 0.58 * (0.5 + 0.5 * pa))
         pc = QColor(pt["color"])
-        pc.setAlpha(int(230 * pa))
+        pc.setAlpha(int(215 * pa))
         p.setPen(Qt.NoPen)
         p.setBrush(pc)
         p.drawEllipse(QPointF(px, py), sz, sz)
+        if sz > 1.7:
+            wc = QColor(255, 255, 255, int(190 * pa))
+            p.setBrush(wc)
+            p.drawEllipse(QPointF(px, py), sz * 0.45, sz * 0.45)
 
 
 class OBSLightstickSeaWindow(QWidget):
