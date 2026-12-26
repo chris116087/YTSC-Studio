@@ -81,11 +81,11 @@ _TIER_SUB_EN = {
 }
 
 FORTUNE_TIERS: List[Tuple[str, str, str]] = [
-    ("特大吉", "#b28124", "#fff4d1"),
-    ("大吉", "#a83234", "#fde6e6"),
-    ("中吉", "#2b614d", "#e3f2ec"),
-    ("小吉", "#2f537c", "#e4eef8"),
-    ("末吉", "#624b75", "#efe9f6"),
+    ("特大吉", "#8c7448", "#f7f3ea"),
+    ("大吉", "#8c585a", "#f6f0ef"),
+    ("中吉", "#546e62", "#eff4f1"),
+    ("小吉", "#53687a", "#eff2f5"),
+    ("末吉", "#6d6275", "#f2f0f4"),
 ]
 
 DEFAULT_FORTUNE_DECK: List[dict] = [
@@ -143,11 +143,11 @@ def get_fortune_cfg(main_app) -> dict:
 
 def _tier_colors(tier: str, is_golden: bool = False) -> Tuple[str, str]:
     if is_golden:
-        return "#b5862b", "#fff5d6"
+        return "#8c7448", "#f7f3ea"
     for name, fg, bg in FORTUNE_TIERS:
         if name == tier:
             return fg, bg
-    return "#a8383b", "#fce8e8"
+    return "#8c585a", "#f6f0ef"
 
 
 def _matches_fortune_cmd(raw_msg: str, cmd_str: str) -> bool:
@@ -414,12 +414,12 @@ def _draw_circular_avatar(
         p.drawText(box, Qt.AlignCenter, ch)
     p.restore()
 
-    # 雙層金屬邊框環
+    # 細緻極簡雙環（低飽和、不厚重）
     p.setBrush(Qt.NoBrush)
-    p.setPen(QPen(QColor("#ffffff"), 2.0))
+    p.setPen(QPen(QColor("#f5f3ee"), 1.6))
     p.drawEllipse(center, radius, radius)
-    p.setPen(QPen(QColor("#d4a23a" if is_golden else ring_hex), 1.8))
-    p.drawEllipse(center, radius + 1.4, radius + 1.4)
+    p.setPen(QPen(QColor("#9e885c" if is_golden else ring_hex), 1.0))
+    p.drawEllipse(center, radius + 1.1, radius + 1.1)
     p.restore()
 
 
@@ -528,158 +528,155 @@ def render_fortune_slip(
         p.restore()
         return
 
-    # 正面：高辨識度版畫神籤紙卡
-    card_bg = "#fbf5e4" if is_golden else bg_hex
-    card_bd = "#c49639" if is_golden else bd_hex
-    card_acc = "#a87920" if is_golden else tier_fg
+    # 正面：低飽和・乾淨俐落藝廊神籤紙卡（無厚重實心色塊）
+    card_bg = "#f7f4ec" if is_golden else bg_hex
+    card_bd = "#c4b69a" if is_golden else bd_hex
+    card_acc = "#8c7448" if is_golden else tier_fg
     draw_jp_card_frame(p, local_r, frame_style=frame_style, bg_color=card_bg, bg_alpha=int(bg_op * 2.55), border_color=card_bd, accent_color=card_acc)
 
-    inner = local_r.adjusted(10, 10, -10, -10)
-    p.setPen(QPen(QColor(card_acc if is_golden else card_bd), 1.3 if is_golden else 1.0))
+    inner = local_r.adjusted(12, 12, -12, -12)
+    p.setPen(QPen(QColor(card_bd), 0.85))
     p.setBrush(Qt.NoBrush)
     p.drawRect(inner)
 
     sc = max(0.75, min(1.3, inner.height() / 500.0))
+    pad_x = 22.0
 
-    # 1. 頂部高對比實心色帶（一眼辨識是命運籤詩與番號）
-    ribbon_h = 30.0 * sc
-    ribbon_r = QRectF(inner.left(), inner.top(), inner.width(), ribbon_h)
-    p.setPen(Qt.NoPen)
-    p.setBrush(QColor(card_acc))
-    p.drawRect(ribbon_r)
-
+    # 1. 頂部極簡眉標列（左番號 · 右亭名，零實心色帶，俐落細線分隔）
     slip_no = int(draw.get("slip_no", 7) or 7)
-    top_label = f"★ 金箔特等祈願  ·  第 {slip_no:02d} 番" if is_golden else f"第 {slip_no:02d} 番  ·  {shrine_title}"
-    p.setPen(QColor("#fffaf0"))
-    p.setFont(QFont(font_family, max(9, int(9.8 * sc)), QFont.Bold))
-    p.drawText(ribbon_r, Qt.AlignCenter, top_label)
+    top_y = inner.top() + 12.0 * sc
+    top_h = 20.0 * sc
+    p.setPen(QColor(card_acc))
+    p.setFont(QFont(font_family, max(8, int(8.6 * sc)), QFont.Bold))
+    left_tag = f"SPECIAL · NO.{slip_no:02d}" if is_golden else f"NO.{slip_no:02d}"
+    p.drawText(QRectF(inner.left() + pad_x, top_y, inner.width() * 0.45, top_h), Qt.AlignLeft | Qt.AlignVCenter, left_tag)
 
-    # 2. 觀眾身分區：左方圓形頭像 ＋ 右方粗體觀眾名與履歷副標
-    id_top = ribbon_r.bottom() + 14.0 * sc
-    av_r = 22.0 * sc
-    av_c = QPointF(inner.left() + 18.0 + av_r, id_top + av_r)
+    p.setPen(QColor(mut_hex))
+    p.setFont(QFont(font_family, max(8, int(8.6 * sc))))
+    right_tag = "金箔特等祈願" if is_golden else shrine_title
+    p.drawText(QRectF(inner.left() + inner.width() * 0.42, top_y, inner.width() * 0.58 - pad_x, top_h), Qt.AlignRight | Qt.AlignVCenter, right_tag)
+
+    sep0_y = top_y + top_h + 8.0 * sc
+    p.setPen(QPen(QColor(card_bd), 0.8))
+    p.drawLine(QPointF(inner.left() + pad_x, sep0_y), QPointF(inner.right() - pad_x, sep0_y))
+
+    # 2. 觀眾身分區：俐落圓形頭像 ＋ 觀眾名稱與歷史副標
+    id_top = sep0_y + 14.0 * sc
+    av_r = 19.0 * sc
+    av_c = QPointF(inner.left() + pad_x + av_r, id_top + av_r)
     av_url = str(draw.get("avatar_url") or "").strip()
     av_pix = _FORTUNE_AVATAR_CACHE.get(av_url) if av_url else None
     disp_name = str(draw.get("display_name", "觀眾"))
     _draw_circular_avatar(p, av_c, av_r, av_pix, disp_name, card_acc, is_golden, font_family)
 
     tx_x = av_c.x() + av_r + 12.0
-    tx_w = inner.right() - 16.0 - tx_x
+    tx_w = inner.right() - pad_x - tx_x
     p.setPen(QColor(txt_hex))
-    nf = QFont(font_family, max(12, int(13.5 * sc)), QFont.Bold)
+    nf = QFont(font_family, max(11, int(12.8 * sc)), QFont.Bold)
     p.setFont(nf)
     fm_n = p.fontMetrics()
     p.drawText(
-        QRectF(tx_x, id_top + 1.0 * sc, tx_w, 24.0 * sc),
+        QRectF(tx_x, id_top, tx_w, 21.0 * sc),
         Qt.AlignLeft | Qt.AlignVCenter,
         fm_n.elidedText(disp_name, Qt.ElideRight, int(tx_w)),
     )
 
-    p.setPen(QColor(card_acc))
-    hf = QFont(font_family, max(8, int(8.8 * sc)), QFont.Bold)
+    p.setPen(QColor(mut_hex))
+    hf = QFont(font_family, max(8, int(8.5 * sc)))
     p.setFont(hf)
     fm_h = p.fontMetrics()
     hist_txt = str(draw.get("history_note", "") or "今日限定運勢籤")
     p.drawText(
-        QRectF(tx_x, id_top + 25.0 * sc, tx_w, 20.0 * sc),
+        QRectF(tx_x, id_top + 21.0 * sc, tx_w, 18.0 * sc),
         Qt.AlignLeft | Qt.AlignVCenter,
         fm_h.elidedText(hist_txt, Qt.ElideRight, int(tx_w)),
     )
 
-    # 3. 高對比吉凶大印牌（手機小螢幕也一眼看懂抽到什麼吉！）
-    hero_top = id_top + av_r * 2.0 + 14.0 * sc
-    hero_h = 84.0 * sc
-    hero_r = QRectF(inner.left() + 16.0, hero_top, inner.width() - 32.0, hero_h)
+    # 3. 乾淨俐落的版畫吉凶主視覺（細線建築框＋低飽和淡紙底＋高辨識大書法字）
+    hero_top = id_top + av_r * 2.0 + 18.0 * sc
+    hero_h = 92.0 * sc
+    hero_r = QRectF(inner.left() + pad_x, hero_top, inner.width() - pad_x * 2.0, hero_h)
 
-    hero_grad = QLinearGradient(hero_r.topLeft(), hero_r.bottomRight())
     tc = QColor(tier_fg)
-    hero_grad.setColorAt(0.0, tc.lighter(112))
-    hero_grad.setColorAt(0.5, tc)
-    hero_grad.setColorAt(1.0, tc.darker(118))
-    p.setPen(QPen(QColor("#e8ca7a" if is_golden else tc.darker(130)), 1.6))
-    p.setBrush(hero_grad)
-    p.drawRoundedRect(hero_r, 4.0, 4.0)
+    tint = QColor(tc)
+    tint.setAlpha(14 if not is_golden else 22)
+    p.setPen(QPen(QColor(tc.red(), tc.green(), tc.blue(), 135), 1.0))
+    p.setBrush(tint)
+    p.drawRect(hero_r)
 
-    # 印牌內細金/白框線
-    p.setBrush(Qt.NoBrush)
-    p.setPen(QPen(QColor(255, 250, 238, 130), 0.9))
-    p.drawRoundedRect(hero_r.adjusted(4.5, 4.5, -4.5, -4.5), 2.5, 2.5)
+    # 左側 3px 俐落低飽和色條（呼應主程式藝廊卡片語言）
+    p.setPen(Qt.NoPen)
+    p.setBrush(tc)
+    p.drawRect(QRectF(hero_r.left(), hero_r.top(), 3.2, hero_r.height()))
 
-    # 印牌大字
-    p.setPen(QColor("#fffaf0"))
-    tier_font_sz = max(20, int((25 if len(tier) >= 3 else 30) * sc))
+    # 主字：清晰俐落的大字書法吉凶（高對比但低飽和）
+    p.setPen(tc)
+    tier_font_sz = max(22, int((27 if len(tier) >= 3 else 32) * sc))
     p.setFont(QFont(font_family, tier_font_sz, QFont.Bold))
-    p.drawText(hero_r.adjusted(8, 4 * sc, -8, -22 * sc), Qt.AlignCenter, tier)
+    p.drawText(hero_r.adjusted(10, 6 * sc, -10, -24 * sc), Qt.AlignCenter, tier)
 
-    # 印牌英文副標
+    # 細字英文副標
     sub_en = _TIER_SUB_EN.get(tier, "FORTUNE SLIP")
-    p.setPen(QColor(255, 245, 220, 210))
-    p.setFont(QFont(font_family, max(7, int(8.2 * sc)), QFont.Bold))
-    p.drawText(hero_r.adjusted(8, hero_h - 24 * sc, -8, -5 * sc), Qt.AlignCenter, f"──  {sub_en}  ──")
+    p.setPen(QColor(mut_hex))
+    p.setFont(QFont(font_family, max(7, int(8.0 * sc))))
+    p.drawText(hero_r.adjusted(10, hero_h - 24 * sc, -10, -6 * sc), Qt.AlignCenter, sub_en)
 
-    # 金箔掃光微效（僅特等籤）
+    # 金箔掃光微效（僅特等籤，極克制微光）
     if is_golden and flip_progress >= 1.0:
-        shimmer_t = ((elapsed - 1.05) % 2.4) / 2.4
+        shimmer_t = ((elapsed - 1.05) % 2.6) / 2.6
         sx = inner.left() + inner.width() * shimmer_t
-        sg = QLinearGradient(sx - 36, inner.top(), sx + 36, inner.bottom())
-        sg.setColorAt(0.0, QColor(255, 245, 200, 0))
-        sg.setColorAt(0.5, QColor(255, 245, 200, 62))
-        sg.setColorAt(1.0, QColor(255, 245, 200, 0))
+        sg = QLinearGradient(sx - 34, inner.top(), sx + 34, inner.bottom())
+        sg.setColorAt(0.0, QColor(235, 220, 185, 0))
+        sg.setColorAt(0.5, QColor(235, 220, 185, 36))
+        sg.setColorAt(1.0, QColor(235, 220, 185, 0))
         p.setPen(Qt.NoPen)
         p.setBrush(sg)
         p.drawRect(inner)
 
-    # 4. 籤詩正文閱讀框（加粗加深、字體放大更好閱讀）
-    verse_top = hero_r.bottom() + 14.0 * sc
-    box_top = inner.bottom() - 122.0 * sc
-    verse_h = max(72.0 * sc, box_top - verse_top - 12.0 * sc)
-    verse_box = QRectF(inner.left() + 16.0, verse_top, inner.width() - 32.0, verse_h)
-    v_bg = QColor(txt_hex)
-    v_bg.setAlpha(10)
-    p.setPen(QPen(QColor(card_bd), 0.85))
-    p.setBrush(v_bg)
-    p.drawRect(verse_box)
-
+    # 4. 籤詩正文（直接留白排印在紙面上，無多餘灰盒，閱讀感極致乾淨）
+    verse_top = hero_r.bottom() + 18.0 * sc
+    do_top = inner.bottom() - 118.0 * sc
+    verse_h = max(68.0 * sc, do_top - verse_top - 14.0 * sc)
+    verse_r = QRectF(inner.left() + pad_x + 4, verse_top, inner.width() - (pad_x + 4) * 2.0, verse_h)
     p.setPen(QColor(txt_hex))
-    p.setFont(QFont(font_family, max(11, int(12.2 * sc)), QFont.DemiBold))
+    p.setFont(QFont(font_family, max(11, int(11.8 * sc))))
     p.drawText(
-        verse_box.adjusted(14, 10, -14, -10),
+        verse_r,
         Qt.AlignHCenter | Qt.AlignVCenter | Qt.TextWordWrap,
         f"「{str(draw.get('verse', '')).strip()}」",
     )
 
-    # 5. 宜 / 忌 雙欄（實心色標＋清楚深色內文）
-    box_h = 76.0 * sc
-    half_w = (inner.width() - 40.0) * 0.5
-    do_r = QRectF(inner.left() + 16.0, box_top, half_w, box_h)
-    dont_r = QRectF(do_r.right() + 8.0, box_top, half_w, box_h)
+    # 5. 宜 / 忌 極簡細線雙欄（僅頂部 1.5px 低飽和細色線＋純淨留白排版，無實心紅綠方塊）
+    p.setPen(QPen(QColor(card_bd), 0.75))
+    p.drawLine(QPointF(inner.left() + pad_x, do_top), QPointF(inner.right() - pad_x, do_top))
+
+    col_w = (inner.width() - pad_x * 2.0 - 16.0) * 0.5
+    col_h = 72.0 * sc
+    do_r = QRectF(inner.left() + pad_x, do_top + 10.0 * sc, col_w, col_h)
+    dont_r = QRectF(do_r.right() + 16.0, do_top + 10.0 * sc, col_w, col_h)
+
+    # 中央極細分隔線
+    mid_x = do_r.right() + 8.0
+    p.setPen(QPen(QColor(card_bd), 0.7))
+    p.drawLine(QPointF(mid_x, do_r.top() + 4), QPointF(mid_x, do_r.bottom() - 6))
 
     for br, label, col_hex, content in (
-        (do_r, "今日宜", "#2a634b", str(draw.get("do", ""))),
-        (dont_r, "今日忌", "#a13339", str(draw.get("dont", ""))),
+        (do_r, "宜", "#546e62", str(draw.get("do", ""))),
+        (dont_r, "忌", "#8c585a", str(draw.get("dont", ""))),
     ):
         bc = QColor(col_hex)
-        p.setPen(QPen(QColor(bc.red(), bc.green(), bc.blue(), 135), 1.1))
-        p.setBrush(QColor(bc.red(), bc.green(), bc.blue(), 18))
-        p.drawRoundedRect(br, 3.0, 3.0)
-
-        tag_r = QRectF(br.left(), br.top(), br.width(), 22.0 * sc)
-        p.setPen(Qt.NoPen)
-        p.setBrush(bc)
-        p.drawRect(tag_r)
-        p.setPen(QColor("#ffffff"))
-        p.setFont(QFont(font_family, max(8, int(8.8 * sc)), QFont.Bold))
-        p.drawText(tag_r, Qt.AlignCenter, label)
-
+        p.setPen(bc)
+        p.setFont(QFont(font_family, max(9, int(9.5 * sc)), QFont.Bold))
+        p.drawText(QRectF(br.left(), br.top(), br.width(), 20.0 * sc), Qt.AlignCenter, label)
         p.setPen(QColor(txt_hex))
-        p.setFont(QFont(font_family, max(9, int(10.0 * sc)), QFont.DemiBold))
-        p.drawText(br.adjusted(8, 24 * sc, -8, -4), Qt.AlignCenter | Qt.TextWordWrap, content)
+        p.setFont(QFont(font_family, max(9, int(9.8 * sc))))
+        p.drawText(br.adjusted(4, 24.0 * sc, -4, -2), Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, content)
 
-    # 6. 底部落款日期列
+    # 6. 底部安靜落款
     p.setPen(QColor(mut_hex))
-    p.setFont(QFont(font_family, max(8, int(8.5 * sc))))
+    p.setFont(QFont(font_family, max(7, int(8.2 * sc))))
     p.drawText(
-        QRectF(inner.left() + 16, inner.bottom() - 32 * sc, inner.width() - 32, 24 * sc),
+        QRectF(inner.left() + pad_x, inner.bottom() - 28 * sc, inner.width() - pad_x * 2.0, 18 * sc),
         Qt.AlignCenter,
         f"{draw.get('date_str', '')}  ·  YTSC OMIKUJI",
     )

@@ -67,42 +67,42 @@ from utils import format_display_name
 
 PALETTE_MODES: List[Tuple[str, str, List[str]]] = [
     (
-        "concert_vivid",
-        "演唱會星光（多色漸層・推薦）",
-        ["#ff7aa8", "#6ec6ff", "#ffd166", "#80ed99", "#c792ea", "#ff9f68", "#72efdd"],
-    ),
-    (
         "gallery_pastel",
-        "藝廊莫蘭迪（柔和低飽和）",
-        ["#d99aa5", "#8ab4cf", "#d6be83", "#8cb89f", "#b69ec7", "#d9a982"],
+        "藝廊莫蘭迪（低飽和霧光・推薦）",
+        ["#c49aa3", "#8fa8bf", "#ccb88f", "#8fab9c", "#a99bb8", "#c4a38d", "#8aaeb0"],
     ),
     (
         "warm_gold",
-        "燭光琥珀（慢歌抒情）",
-        ["#f6d38b", "#e8b068", "#fff0c4", "#d99466", "#f2c68d"],
+        "微光香檳（低飽和暖金）",
+        ["#ccb88f", "#c4a782", "#d9ccb0", "#b89b7e", "#c9ba9b"],
     ),
     (
         "ocean_aurora",
-        "極光海藍（清透冷色）",
-        ["#6ee7f5", "#7aa2f7", "#a5f3fc", "#9d8df1", "#67e8b9"],
+        "靜謐霧藍（低飽和冷調）",
+        ["#8fa8bf", "#8eb0b5", "#a3adc2", "#9aa0ba", "#8caea4"],
+    ),
+    (
+        "concert_vivid",
+        "柔彩演唱會（中低飽和多色）",
+        ["#cf8fa2", "#84aac9", "#d4be85", "#86b89a", "#ad93c4", "#cf9e80"],
     ),
 ]
 
 _COLOR_KEYWORD_MAP: List[Tuple[str, str]] = [
-    ("粉紅", "#ff85b3"),
-    ("粉", "#ff85b3"),
-    ("櫻花", "#ffa6c9"),
-    ("紅", "#ff5c77"),
-    ("橘", "#ff9f5a"),
-    ("橙", "#ff9f5a"),
-    ("金", "#ffd166"),
-    ("黃", "#ffe066"),
-    ("綠", "#7ae582"),
-    ("薄荷", "#64dfdf"),
-    ("青", "#56cfe1"),
-    ("藍", "#64b5f6"),
-    ("紫", "#c792ea"),
-    ("白", "#f4f6fb"),
+    ("粉紅", "#c49aa3"),
+    ("粉", "#c49aa3"),
+    ("櫻花", "#cfaab2"),
+    ("紅", "#b88288"),
+    ("橘", "#c4a087"),
+    ("橙", "#c4a087"),
+    ("金", "#ccb88f"),
+    ("黃", "#cfc295"),
+    ("綠", "#8fab9c"),
+    ("薄荷", "#8eb0ab"),
+    ("青", "#8aaeb0"),
+    ("藍", "#8fa8bf"),
+    ("紫", "#a99bb8"),
+    ("白", "#dcdfe6"),
 ]
 
 _HEX_COLOR_RE = re.compile(r"#([0-9a-fA-F]{6})\b")
@@ -159,7 +159,7 @@ def get_lightstick_cfg(main_app) -> dict:
         "max_sticks": 32,
         "stay_seconds": 180,
         "surge_threshold": 6,
-        "palette_mode": "concert_vivid",
+        "palette_mode": "gallery_pastel",
         "frame_style": "ed_gallery",
         "bg_color": "#14161b",
         "border_color": "#383d47",
@@ -223,8 +223,8 @@ class LightstickSeaEngine(QObject):
         if requested:
             return requested
         if is_vip:
-            return "#ffd166"
-        cols = _get_palette_colors(str(self.cfg().get("palette_mode", "concert_vivid")))
+            return "#d1be92"
+        cols = _get_palette_colors(str(self.cfg().get("palette_mode", "gallery_pastel")))
         idx = sum(ord(ch) for ch in str(viewer_key or "v")) % len(cols)
         return cols[idx]
 
@@ -274,7 +274,7 @@ class LightstickSeaEngine(QObject):
                 existing["is_member"] = True
             if is_vip:
                 existing["is_vip"] = True
-                existing["color"] = "#ffd166"
+                existing["color"] = "#d1be92"
             stick = existing
         else:
             max_sticks = max(6, min(60, int(cfg.get("max_sticks", 32) or 32)))
@@ -338,7 +338,7 @@ class LightstickSeaEngine(QObject):
         self._last_wave_ts = now
         self.wave_flash = 1.0
         self.wave_x = 0.0
-        cols = _get_palette_colors(str(self.cfg().get("palette_mode", "concert_vivid")))
+        cols = _get_palette_colors(str(self.cfg().get("palette_mode", "gallery_pastel")))
         for i in range(28):
             self._emit_sparks(
                 (i + 0.5) / 28.0,
@@ -384,14 +384,14 @@ class LightstickSeaEngine(QObject):
         self.spawn_or_boost(
             vkey,
             display_name,
-            color_hex="#ffd166",
+            color_hex="#d1be92",
             is_member=True,
             is_vip=True,
             trigger_wave=(int(est_twd or 0) >= 150),
         )
 
     def spawn_demo_crowd(self, count: int = 10) -> None:
-        cols = _get_palette_colors(str(self.cfg().get("palette_mode", "concert_vivid")))
+        cols = _get_palette_colors(str(self.cfg().get("palette_mode", "gallery_pastel")))
         for i in range(count):
             name = _DEMO_NAMES[i % len(_DEMO_NAMES)]
             self.spawn_or_boost(
@@ -504,10 +504,14 @@ def _draw_single_lightstick(
         return
     c = QColor(color_hex)
     if not c.isValid():
-        c = QColor("#8ab4cf")
-    # 讓低飽和/偏暗色在舞台上也維持清透寶石光澤
+        c = QColor("#8fa8bf")
+    # 嚴格保留低飽和莫蘭迪霧感色調，不額外拉高飽和度
     h_hue, s_sat, l_lit, _ = c.getHsl()
-    vivid = QColor.fromHsl(h_hue if h_hue >= 0 else 210, min(255, max(145, s_sat)), min(215, max(145, l_lit)))
+    muted = QColor.fromHsl(
+        h_hue if h_hue >= 0 else 210,
+        min(108, max(28, s_sat)),
+        min(198, max(136, l_lit)),
+    )
 
     p.save()
     p.setOpacity(alpha)
@@ -515,111 +519,107 @@ def _draw_single_lightstick(
     p.rotate(angle_deg)
     p.scale(scale, scale)
 
-    # 1. 收斂清透的長橢圓螢光光暈（貼合燈管，不糊成一團霧）
+    # 1. 低飽和柔霧橢圓光暈（內斂克制、不刺眼）
     p.save()
-    p.scale(0.68, 1.35)
-    halo_r = 30.0 + glow_strength * 14.0
-    grad = QRadialGradient(QPointF(0.0, -40.0), halo_r)
-    g0 = QColor(vivid)
-    g0.setAlpha(int(min(185, 92 + glow_strength * 75)))
-    g1 = QColor(vivid)
-    g1.setAlpha(int(min(72, 26 + glow_strength * 34)))
-    g2 = QColor(vivid)
+    p.scale(0.66, 1.32)
+    halo_r = 26.0 + glow_strength * 11.0
+    grad = QRadialGradient(QPointF(0.0, -42.0), halo_r)
+    g0 = QColor(muted)
+    g0.setAlpha(int(min(132, 62 + glow_strength * 56)))
+    g1 = QColor(muted)
+    g1.setAlpha(int(min(48, 18 + glow_strength * 24)))
+    g2 = QColor(muted)
     g2.setAlpha(0)
     grad.setColorAt(0.0, g0)
     grad.setColorAt(0.45, g1)
     grad.setColorAt(1.0, g2)
     p.setPen(Qt.NoPen)
     p.setBrush(grad)
-    p.drawEllipse(QPointF(0.0, -40.0), halo_r, halo_r)
+    p.drawEllipse(QPointF(0.0, -42.0), halo_r, halo_r)
     p.restore()
 
-    # 2. 纖細透明壓克力螢光棒本體（微錐形圓頂 KingBlade 比例）
+    # 2. 纖細霧面磨砂壓克力螢光棒本體
     wand_path = QPainterPath()
-    wand_path.moveTo(-4.3, -24.0)
-    wand_path.lineTo(-3.6, -82.0)
-    wand_path.quadTo(-3.6, -88.5, 0.0, -88.5)
-    wand_path.quadTo(3.6, -88.5, 3.6, -82.0)
-    wand_path.lineTo(4.3, -24.0)
+    wand_path.moveTo(-4.2, -24.0)
+    wand_path.lineTo(-3.5, -82.0)
+    wand_path.quadTo(-3.5, -88.2, 0.0, -88.2)
+    wand_path.quadTo(3.5, -88.2, 3.5, -82.0)
+    wand_path.lineTo(4.2, -24.0)
     wand_path.closeSubpath()
 
-    # 外層壓克力寶石色漸層
-    tube_grad = QLinearGradient(-4.5, 0.0, 4.5, 0.0)
-    rim_c = QColor(vivid).darker(112)
-    rim_c.setAlpha(230)
-    mid_c = QColor(vivid)
-    mid_c.setAlpha(245)
-    core_c = QColor(255, 255, 255, 248)
+    tube_grad = QLinearGradient(-4.3, 0.0, 4.3, 0.0)
+    rim_c = QColor(muted).darker(110)
+    rim_c.setAlpha(220)
+    mid_c = QColor(muted)
+    mid_c.setAlpha(235)
+    core_c = QColor(246, 244, 239, 232)
     tube_grad.setColorAt(0.0, rim_c)
-    tube_grad.setColorAt(0.24, mid_c)
+    tube_grad.setColorAt(0.25, mid_c)
     tube_grad.setColorAt(0.50, core_c)
-    tube_grad.setColorAt(0.76, mid_c)
+    tube_grad.setColorAt(0.75, mid_c)
     tube_grad.setColorAt(1.0, rim_c)
-    p.setPen(QPen(QColor(255, 255, 255, 130), 0.7))
+    p.setPen(QPen(QColor(245, 243, 238, 105), 0.65))
     p.setBrush(tube_grad)
     p.drawPath(wand_path)
 
-    # 內部白熾導光蕊（讓燈管有真實發光層次）
-    inner_core = QLinearGradient(0.0, -86.0, 0.0, -25.0)
-    inner_core.setColorAt(0.0, QColor(255, 255, 255, 245))
-    inner_core.setColorAt(0.65, QColor(255, 255, 255, 185))
-    inner_core.setColorAt(1.0, QColor(vivid.red(), vivid.green(), vivid.blue(), 120))
+    # 內部柔白導光蕊
+    inner_core = QLinearGradient(0.0, -85.0, 0.0, -25.0)
+    inner_core.setColorAt(0.0, QColor(250, 248, 244, 215))
+    inner_core.setColorAt(0.65, QColor(250, 248, 244, 145))
+    inner_core.setColorAt(1.0, QColor(muted.red(), muted.green(), muted.blue(), 95))
     p.setPen(Qt.NoPen)
     p.setBrush(inner_core)
-    p.drawRoundedRect(QRectF(-1.45, -85.0, 2.9, 59.0), 1.4, 1.4)
+    p.drawRoundedRect(QRectF(-1.35, -84.5, 2.7, 58.0), 1.3, 1.3)
 
-    # 燈頂圓潤透明壓克力高光點（僅 VIP 才點綴精緻小星芒，一般手燈維持純粹俐落圓頂）
+    # 燈頂柔和磨砂高光點（僅 VIP 點綴低調香檳金微星）
     p.setPen(Qt.NoPen)
-    p.setBrush(QColor(255, 255, 255, int(min(235, 155 + glow_strength * 75))))
-    p.drawEllipse(QPointF(0.0, -83.5), 2.1, 2.6)
+    p.setBrush(QColor(250, 248, 244, int(min(210, 130 + glow_strength * 65))))
+    p.drawEllipse(QPointF(0.0, -83.5), 1.9, 2.4)
 
     if is_vip:
-        star_r = 5.2 + glow_strength * 3.8
-        star_c = QColor("#fff3c4")
-        star_c.setAlpha(int(min(240, 150 + glow_strength * 85)))
+        star_r = 4.6 + glow_strength * 3.0
+        star_c = QColor("#e6d8b5")
+        star_c.setAlpha(int(min(220, 135 + glow_strength * 75)))
         sp = QPainterPath()
         cy_tip = -92.0
         sp.moveTo(0.0, cy_tip - star_r)
-        sp.quadTo(0.0, cy_tip, star_r * 0.55, cy_tip)
+        sp.quadTo(0.0, cy_tip, star_r * 0.52, cy_tip)
         sp.quadTo(0.0, cy_tip, 0.0, cy_tip + star_r)
-        sp.quadTo(0.0, cy_tip, -star_r * 0.55, cy_tip)
+        sp.quadTo(0.0, cy_tip, -star_r * 0.52, cy_tip)
         sp.quadTo(0.0, cy_tip, 0.0, cy_tip - star_r)
         sp.closeSubpath()
         p.setBrush(star_c)
         p.drawPath(sp)
 
-    # 3. 珍珠銀／香檳金金屬環頸 ＋ 俐落白色流線握把（日系演唱會經典質感）
-    collar_grad = QLinearGradient(-5.2, 0, 5.2, 0)
+    # 3. 霧銀／低飽和香檳金環頸 ＋ 霧白握把
+    collar_grad = QLinearGradient(-5.0, 0, 5.0, 0)
     if is_vip:
-        collar_grad.setColorAt(0.0, QColor("#b58d3c"))
-        collar_grad.setColorAt(0.45, QColor("#f7e3a6"))
-        collar_grad.setColorAt(1.0, QColor("#9e782e"))
+        collar_grad.setColorAt(0.0, QColor("#9e8c68"))
+        collar_grad.setColorAt(0.45, QColor("#dfd3b8"))
+        collar_grad.setColorAt(1.0, QColor("#8a7959"))
     else:
-        collar_grad.setColorAt(0.0, QColor("#9aa2b0"))
-        collar_grad.setColorAt(0.45, QColor("#eef2f7"))
-        collar_grad.setColorAt(1.0, QColor("#8a92a1"))
+        collar_grad.setColorAt(0.0, QColor("#8e949e"))
+        collar_grad.setColorAt(0.45, QColor("#dce0e6"))
+        collar_grad.setColorAt(1.0, QColor("#7e848f"))
     p.setPen(Qt.NoPen)
     p.setBrush(collar_grad)
-    p.drawRoundedRect(QRectF(-5.1, -25.2, 10.2, 4.4), 1.6, 1.6)
+    p.drawRoundedRect(QRectF(-5.0, -25.2, 10.0, 4.2), 1.5, 1.5)
 
-    # 纖細珍珠白握把
-    grip_grad = QLinearGradient(-3.8, 0, 3.8, 0)
-    grip_grad.setColorAt(0.0, QColor("#cfd4dc"))
-    grip_grad.setColorAt(0.42, QColor("#f5f7fa"))
-    grip_grad.setColorAt(1.0, QColor("#b8bec9"))
+    grip_grad = QLinearGradient(-3.7, 0, 3.7, 0)
+    grip_grad.setColorAt(0.0, QColor("#c4c8cf"))
+    grip_grad.setColorAt(0.42, QColor("#ebe9e4"))
+    grip_grad.setColorAt(1.0, QColor("#afb4bd"))
     p.setBrush(grip_grad)
-    p.setPen(QPen(QColor(80, 88, 102, 70), 0.6))
-    p.drawRoundedRect(QRectF(-3.7, -20.8, 7.4, 23.0), 3.0, 3.0)
+    p.setPen(QPen(QColor(80, 86, 96, 62), 0.6))
+    p.drawRoundedRect(QRectF(-3.6, -21.0, 7.2, 23.0), 2.8, 2.8)
 
-    # 握把小指示燈點
     p.setPen(Qt.NoPen)
-    p.setBrush(vivid)
-    p.drawEllipse(QPointF(0.0, -14.0), 1.35, 1.35)
+    p.setBrush(muted)
+    p.drawEllipse(QPointF(0.0, -14.0), 1.25, 1.25)
 
-    # 握把尾端細緻手腕繩環
     p.setBrush(Qt.NoBrush)
-    p.setPen(QPen(QColor(225, 228, 235, 140), 0.9))
-    p.drawArc(QRectF(-2.6, 0.8, 5.2, 7.2), 180 * 16, 180 * 16)
+    p.setPen(QPen(QColor(210, 212, 218, 120), 0.85))
+    p.drawArc(QRectF(-2.5, 0.8, 5.0, 7.0), 180 * 16, 180 * 16)
 
     p.restore()
 
@@ -663,10 +663,10 @@ def _draw_floating_viewer_name(
     if not c.isValid():
         c = QColor("#8ab4cf")
     p.setPen(Qt.NoPen)
-    p.setBrush(QColor("#ffe29a") if is_vip else c)
+    p.setBrush(QColor("#d9caa4") if is_vip else c)
     p.drawEllipse(QPointF(x0 + dot_r, text_rect.center().y()), dot_r, dot_r)
 
-    p.setPen(QColor("#ffeeb8") if is_vip else QColor("#f5f7fb"))
+    p.setPen(QColor("#e6dcc2") if is_vip else QColor("#eceae4"))
     p.drawText(text_rect, Qt.AlignLeft | Qt.AlignVCenter, disp)
     p.restore()
 
@@ -1263,7 +1263,7 @@ class LightstickSeaDialog(QDialog):
         sens = int(cfg.get("beat_sensitivity", 130) or 130)
         self.sld_sens.setValue(sens)
         self.lbl_sens.setText(f"{sens}%")
-        pi = self.cmb_palette.findData(str(cfg.get("palette_mode", "concert_vivid")))
+        pi = self.cmb_palette.findData(str(cfg.get("palette_mode", "gallery_pastel")))
         if pi >= 0:
             self.cmb_palette.setCurrentIndex(pi)
         fi = self.cmb_frame.findData(str(cfg.get("frame_style", "ed_gallery")))
@@ -1285,7 +1285,7 @@ class LightstickSeaDialog(QDialog):
         cfg["trigger_on_sc"] = self.chk_sc.isChecked()
         cfg["beat_sync_enabled"] = self.chk_beat.isChecked()
         cfg["beat_sensitivity"] = int(self.sld_sens.value())
-        cfg["palette_mode"] = str(self.cmb_palette.currentData() or "concert_vivid")
+        cfg["palette_mode"] = str(self.cmb_palette.currentData() or "gallery_pastel")
         cfg["frame_style"] = str(self.cmb_frame.currentData() or "ed_gallery")
         cfg["transparent_stage"] = self.chk_transparent.isChecked()
         cfg["show_names"] = self.chk_names.isChecked()
