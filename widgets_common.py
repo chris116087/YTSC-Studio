@@ -870,6 +870,14 @@ class CardPreviewCanvasWidget(QWidget):
             card = self.main_app.build_preview_card_for_current_template(avatar_to_use)
         elif is_editor_canvas and 0 <= selected_row < len(self.main_app.cards):
             card = self.main_app.cards[selected_row]
+            av_cur = str(card.get("avatar") or "").strip()
+            av_missing = (not av_cur) or (
+                not av_cur.startswith(("http://", "https://"))
+                and "test_avatars/" not in av_cur.replace("\\", "/")
+                and not os.path.exists(av_cur)
+            )
+            if (use_default and default_avatar) or av_missing:
+                card = {**card, "avatar": avatar_to_use}
         elif self.is_high_tier_preview:
             tpl = cfg.get("high_template", "感謝 {name} 大額贊助 {amount}\n{msg}")
             sample_name = "觀眾名稱" if self.main_app.current_lang == "zh" else "Sponsor Name"

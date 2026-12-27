@@ -162,6 +162,18 @@ def _load_image(path: str) -> Optional[QPixmap]:
         if not pix.isNull():
             _raw_image_cache.set(path, pix)
             return pix
+
+    # 舊版或搬移資料夾後遺留的 test_avatars 絕對路徑自動修復（即時於目前快取目錄重生對應測試頭像）
+    norm_p = str(path).replace("\\", "/")
+    if "test_avatars/" in norm_p:
+        m = re.search(r"animal_duotone_v\d+_(\d+)\.png$", norm_p)
+        seed = int(m.group(1)) if m else 0
+        healed = get_pretty_test_avatar(seed)
+        if healed and os.path.exists(healed):
+            pix = QPixmap(healed)
+            if not pix.isNull():
+                _raw_image_cache.set(path, pix)
+                return pix
     return None
 
 
