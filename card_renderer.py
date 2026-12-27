@@ -334,7 +334,9 @@ class CardRenderer:
         card_title = card_data.get("title")
         if not card_title:
             ev_type = card_data.get("event_type")
-            if is_high_tier:
+            if ev_type == "raid":
+                card_title = config.get("raid_title", "揪團降落")
+            elif is_high_tier:
                 card_title = config.get("high_title", "特別感謝")
             elif ev_type == "milestone":
                 card_title = config.get("milestone_title", "會員續訂")

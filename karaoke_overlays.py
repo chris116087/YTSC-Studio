@@ -472,7 +472,7 @@ class _ResizableTransparentWindow(QWidget):
             self.setCursor(Qt.ArrowCursor)
             event.accept()
 
-    _close_menu_label = "❌ 關閉懸浮視窗"
+    _close_menu_label = "關閉懸浮視窗"
 
     def contextMenuEvent(self, event) -> None:
         menu = QMenu(self)
@@ -2663,7 +2663,7 @@ def _draw_exiting_lyric_line(
 class OBSLyricsWindow(_ResizableTransparentWindow):
     """60 FPS 平滑透明歌詞視窗（橫式／直式排版 + 5 種動態動畫與懶人隨機生成）"""
 
-    _close_menu_label = "❌ 關閉歌詞視窗"
+    _close_menu_label = "關閉歌詞視窗"
 
     def __init__(self, get_cfg_fn: Callable[[], dict], parent=None):
         super().__init__("[OBS 畫面] 歌回透明歌詞", min_w=200, min_h=160)
@@ -3913,7 +3913,7 @@ class OBSLyricsWindow(_ResizableTransparentWindow):
 class OBSSetlistWindow(_ResizableTransparentWindow):
     """藝廊畫冊極簡透明歌單視窗（大尺寸「正在播放」主視覺卡片 ＋ 精簡克制本場歌單）"""
 
-    _close_menu_label = "❌ 關閉歌單視窗"
+    _close_menu_label = "關閉歌單視窗"
 
     def __init__(
         self,

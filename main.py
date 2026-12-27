@@ -89,6 +89,7 @@ from config import (
     CONFIG_FILE,
     DATA_FILE,
     DEFAULT_UPDATE_CONFIG,
+    EVENT_TEMPLATE_SPECS,
     ICON_FILE,
     REVENUE_FILE,
     TEMPLATE_KEYS,
@@ -899,6 +900,7 @@ class SCApp(QWidget):
         ]
         self.cards = []
         self.revenue_records = []
+        self._preview_template_mode = False
 
         self.saved_yt_input = ""
         self.saved_yt_cookies_path = ""
@@ -2726,7 +2728,7 @@ class SCApp(QWidget):
         self.btn_refresh_all_cards.setIconSize(QSize(15, 15))
         self.btn_refresh_all_cards.setFixedHeight(34)
         self.btn_refresh_all_cards.setCursor(Qt.PointingHandCursor)
-        self.btn_refresh_all_cards.clicked.connect(self.reapply_settings_to_all_cards)
+        self.btn_refresh_all_cards.clicked.connect(lambda: self.reapply_settings_to_all_cards(interactive=True))
 
         top_bar.addWidget(self.btn_back_home)
         top_bar.addWidget(self.lbl_editing_slot)
@@ -2785,69 +2787,60 @@ class SCApp(QWidget):
         tab1_scroll, tab1_layout = _create_tab()
         tab2_scroll, tab2_layout = _create_tab()
 
-        # --- Tab 1: 測試與範本 ---
-        inject_card, inject_v, _inj_hdr, self.lbl_editor_inject_title = _make_editor_card(
-            "sparkle", "blue", "快速測試注入", ACCENT_BLUE
+        # --- Tab 1: 測試與範本（單一事件選單：文案編輯、標題與測試注入整合防呆） ---
+        tpl_card, template_v, tpl_hdr, self.lbl_editor_tpl_title = _make_editor_card(
+            "edit", "cyan", "事件文案與測試", ACCENT_CYAN
         )
-        inject_h = QHBoxLayout()
-        inject_h.setSpacing(8)
-        self.inject_type_combo = QComboBox()
-        self.inject_type_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.inject_type_combo.setMinimumContentsLength(10)
-        self.inject_type_combo.addItems(
-            [
-                "普通 SuperChat",
-                "大額 SuperChat (長留言測試)",
-                "會員里程碑",
-                "贈送訂閱",
-                "綠界 ECPay 贊助 (測試)",
-                "蜂巢 HiveBee 贊助 (測試)",
-                "Buy Me a Coffee 贊助 (測試)",
-                "Twitch 小奇點 (測試)",
-                "Twitch 訂閱/續訂 (測試)",
-                "Twitch 贈訂炸彈 (測試)",
-                "揪團降落 Raid (測試)",
-            ]
-        )
-        self.inject_type_combo.setFixedHeight(34)
+        self.lbl_editor_inject_title = self.lbl_editor_tpl_title
+        self.help_btn = InfoHelpButton(self)
+        tpl_hdr.addWidget(self.help_btn)
+
+        event_pick_h = QHBoxLayout()
+        event_pick_h.setSpacing(8)
+        self.tpl_type_combo = QComboBox()
+        self.tpl_type_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.tpl_type_combo.setMinimumContentsLength(10)
+        self.tpl_type_combo.setFixedHeight(34)
+        self.tpl_type_combo.addItems([spec["label_zh"] for spec in EVENT_TEMPLATE_SPECS])
+        self.tpl_type_combo.currentIndexChanged.connect(self.on_tpl_type_changed)
+        # 保留 inject_type_combo 別名，與新手導覽及一鍵測試 100% 相容
+        self.inject_type_combo = self.tpl_type_combo
+
         self.btn_fake = QPushButton(" 注入測試")
         self.btn_fake.setIcon(get_duotone_icon("play", 14, "blue"))
         self.btn_fake.setIconSize(QSize(14, 14))
         self.btn_fake.setFixedHeight(34)
         self.btn_fake.setStyleSheet(PRIMARY_BTN_STYLE)
+        self.btn_fake.setToolTip("立即注入一張目前所選事件類型的測試卡片")
         self.btn_fake.clicked.connect(self.inject_selected_test_event)
-        inject_h.addWidget(self.inject_type_combo, 2)
-        inject_h.addWidget(self.btn_fake, 1)
-        inject_v.addLayout(inject_h)
-        tab1_layout.addWidget(inject_card)
 
-        tpl_card, template_v, tpl_hdr, self.lbl_editor_tpl_title = _make_editor_card(
-            "edit", "cyan", "訊息文案範本", ACCENT_CYAN
-        )
-        self.help_btn = InfoHelpButton(self)
-        tpl_hdr.addWidget(self.help_btn)
+        event_pick_h.addWidget(self.tpl_type_combo, 3)
+        event_pick_h.addWidget(self.btn_fake, 1)
+        template_v.addLayout(event_pick_h)
 
-        self.tpl_type_combo = QComboBox()
-        self.tpl_type_combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        self.tpl_type_combo.setMinimumContentsLength(10)
-        self.tpl_type_combo.setFixedHeight(34)
-        self.tpl_type_combo.addItems(
-            [
-                "YouTube 一般 SuperChat",
-                "大額贊助（High-Tier）",
-                "Twitch 小奇點",
-                "綠界 ECPay 贊助",
-                "蜂巢 HiveBee 贊助",
-                "BMAC 買咖啡贊助",
-                "YouTube 會員里程碑",
-                "YouTube 贈送會員",
-                "Twitch 訂閱 / 續訂",
-                "Twitch 贈送訂閱",
-                "頻道揪團降落（Raid）",
-            ]
+        self.lbl_tpl_scope_badge = QLabel()
+        self.lbl_tpl_scope_badge.setWordWrap(True)
+        self.lbl_tpl_scope_badge.setStyleSheet(
+            f"font-size: 11px; font-weight: bold; color: {ACCENT_CYAN}; "
+            f"background-color: {BG_CRUST}; border: 1px solid {BORDER_SUBTLE}; padding: 4px 8px;"
         )
-        self.tpl_type_combo.currentIndexChanged.connect(self.on_tpl_type_changed)
-        template_v.addWidget(self.tpl_type_combo)
+        template_v.addWidget(self.lbl_tpl_scope_badge)
+
+        tpl_title_row = QHBoxLayout()
+        tpl_title_row.setSpacing(8)
+        self.lbl_tpl_title_field = QLabel("卡片標題")
+        self.lbl_tpl_title_field.setStyleSheet(f"font-size: 12px; color: {TEXT_SUB}; font-weight: bold;")
+        self.tpl_title_input = QLineEdit()
+        self.tpl_title_input.setFixedHeight(32)
+        self.tpl_title_input.setPlaceholderText("輸入此事件的預設標題...")
+        self.tpl_title_input.textChanged.connect(self.on_tpl_title_edited)
+        tpl_title_row.addWidget(self.lbl_tpl_title_field)
+        tpl_title_row.addWidget(self.tpl_title_input, 1)
+        template_v.addLayout(tpl_title_row)
+
+        self.lbl_tpl_body_field = QLabel("內文範本")
+        self.lbl_tpl_body_field.setStyleSheet(f"font-size: 12px; color: {TEXT_SUB}; font-weight: bold;")
+        template_v.addWidget(self.lbl_tpl_body_field)
 
         self.tpl_input = QTextEdit()
         self.tpl_input.setFixedHeight(86)
@@ -2858,9 +2851,10 @@ class SCApp(QWidget):
         self.tpl_input.textChanged.connect(self.on_tpl_text_edited)
         template_v.addWidget(self.tpl_input)
 
-        # 點擊式莫蘭迪變數膠囊（直接插入游標位置，比純文字說明直覺又美觀）
+        # 點擊式莫蘭迪變數膠囊（依所選事件動態顯示可用變數，避免插入無效欄位）
         var_row = QHBoxLayout()
         var_row.setSpacing(6)
+        self.tpl_var_buttons = {}
         var_defs = [
             ("{name}", "暱稱", "#212b40", "#3a4d73", "#9cb8f0"),
             ("{amount}", "金額", "#302819", "#5c4a2b", "#e8cf94"),
@@ -2878,6 +2872,7 @@ class SCApp(QWidget):
                 f"QPushButton:hover {{ border-color: {v_fg}; }}"
             )
             v_btn.clicked.connect(lambda _c=False, tk=token: self._insert_tpl_var(tk))
+            self.tpl_var_buttons[token] = v_btn
             var_row.addWidget(v_btn)
         var_row.addStretch()
         template_v.addLayout(var_row)
@@ -2890,9 +2885,9 @@ class SCApp(QWidget):
 
         tip_card, tip_v, _tip_hdr, _tip_lbl = _make_editor_card("layers", "slate", "排版操作提示", TEXT_SUB)
         lbl_tip = QLabel(
-            "• 直接在右側「即時預覽畫布」拖曳頭像、標題、內文或貼紙即可微調座標。\n"
-            "• 點擊上方「外觀與座標」或「大額與貼紙」可開啟四合一視覺工作室。\n"
-            "• 調整完成後點擊「套用至全部卡片」，即可批次更新畫面上既有卡片。"
+            "• 先從上方「事件文案與測試」選取事件（如「頻道揪團降落」），即可獨立修改標題與內文，右側畫布會即時預覽。\n"
+            "• 修改範本會自動儲存並套用於新進事件；點擊上方「套用至全部卡片」可同步更新既有卡片（會保護手動改過的單卡）。\n"
+            "• 直接在右側畫布拖曳頭像、標題、內文或貼紙即可微調座標。"
         )
         lbl_tip.setWordWrap(True)
         lbl_tip.setStyleSheet(f"font-size: 12px; color: {TEXT_SUB}; line-height: 1.5;")
@@ -3112,12 +3107,12 @@ class SCApp(QWidget):
         prev_card, prev_v, prev_hdr, self.lbl_editor_prev_title = _make_editor_card(
             "layers", "blue", "即時預覽畫布", ACCENT_BLUE
         )
-        lbl_drag_hint = QLabel("拖曳調整座標 · 雙擊重設")
-        lbl_drag_hint.setStyleSheet(
+        self.lbl_drag_hint = QLabel("拖曳調整座標 · 雙擊重設")
+        self.lbl_drag_hint.setStyleSheet(
             f"font-size: 11px; color: {TEXT_MUTED}; background-color: {BG_CRUST}; "
             f"border: 1px solid {BORDER_SUBTLE}; border-radius: 0px; padding: 2px 8px;"
         )
-        prev_hdr.addWidget(lbl_drag_hint)
+        prev_hdr.addWidget(self.lbl_drag_hint)
 
         stage_well = QFrame()
         stage_well.setStyleSheet(
@@ -3249,7 +3244,7 @@ class SCApp(QWidget):
         if not raw_yt:
             self.show_toast("⚠️ 請先在左側輸入 YouTube 頻道連結")
             return
-        self.ch_name_lbl.setText("⏳ 讀取頻道資訊中...")
+        self.ch_name_lbl.setText("讀取頻道資訊中...")
 
         def _task():
             info = fetch_youtube_channel_info(raw_yt)
@@ -3432,7 +3427,7 @@ class SCApp(QWidget):
             it_name.setData(ViewerNameDelegate.TAGS_ROLE, styled_tags)
             tip_parts = [clean_name]
             if is_mem:
-                t_lbl = f"👑 {mem_tier or '會員'}" + (f" ({mem_months} 個月)" if mem_months > 0 else "")
+                t_lbl = f"{mem_tier or '會員'}" + (f" ({mem_months} 個月)" if mem_months > 0 else "")
                 tip_parts.append(t_lbl)
             if tags_list:
                 tip_parts.append(f"標籤：{', '.join(tags_list)}")
@@ -4648,6 +4643,8 @@ class SCApp(QWidget):
             ("milestone_template", "default_ms_tpl"),
             ("gift_title", "default_gift_title"),
             ("gift_template", "default_gift_tpl"),
+            ("raid_title", "default_raid_title"),
+            ("raid_template", "default_raid_tpl"),
         ]
         # 只在使用者未自訂（仍等於舊語系預設值）時才替換，保護客製化文案
         for cfg_key, t_key in swap_pairs:
@@ -4665,7 +4662,7 @@ class SCApp(QWidget):
         if getattr(self, "monitor_chat_window", None) and self.monitor_chat_window.isVisible():
             self.monitor_chat_window.reload_profile_style()
         self.save_config()
-        self.show_toast(f"Switched to {new_t['lang_btn'][4:]}")
+        self.show_toast("已切換語言：繁體中文" if new_lang == "zh" else "Switched to English")
 
     def apply_language_texts(self) -> None:
         is_zh = self.current_lang == "zh"
@@ -4758,9 +4755,19 @@ class SCApp(QWidget):
         self.btn_back_home.setText(" 返回" if is_zh else " Back")
         slot_name = self.get_active_profile().get("name", "")
         self.lbl_editing_slot.setText(f"編輯中存檔：{slot_name}" if is_zh else f"Editing: {slot_name}")
-        self.lbl_editor_inject_title.setText("快速測試注入" if is_zh else "Quick Test Injection")
         self.btn_fake.setText(" 注入測試" if is_zh else " Inject Test")
-        self.lbl_editor_tpl_title.setText("訊息文案範本" if is_zh else "Message Templates")
+        self.lbl_editor_tpl_title.setText("事件文案與測試" if is_zh else "Event Templates & Test")
+        if hasattr(self, "lbl_tpl_title_field"):
+            self.lbl_tpl_title_field.setText("卡片標題" if is_zh else "Card Title")
+        if hasattr(self, "lbl_tpl_body_field"):
+            self.lbl_tpl_body_field.setText("內文範本" if is_zh else "Message Template")
+        if hasattr(self, "tpl_type_combo"):
+            self.tpl_type_combo.blockSignals(True)
+            for i, spec in enumerate(EVENT_TEMPLATE_SPECS):
+                if i < self.tpl_type_combo.count():
+                    self.tpl_type_combo.setItemText(i, spec["label_zh"] if is_zh else spec["label_en"])
+            self.tpl_type_combo.blockSignals(False)
+            self._refresh_tpl_scope_ui()
         self.lbl_sub_hint.setText(t["tpl_hint"])
         self.btn_open_appearance.setText(" 外觀與座標" if is_zh else " Appearance")
         self.btn_open_high_tier.setText(" 大額與貼紙" if is_zh else " High-Tier")
@@ -5187,17 +5194,128 @@ class SCApp(QWidget):
     def open_high_tier_window(self) -> None:
         self.open_appearance_window(tab_idx=3)
 
-    def _get_current_tpl_key(self) -> str:
+    def _get_current_tpl_spec(self) -> dict:
         idx = self.tpl_type_combo.currentIndex() if hasattr(self, "tpl_type_combo") else 0
-        return TEMPLATE_KEYS[idx] if 0 <= idx < len(TEMPLATE_KEYS) else "template"
+        return EVENT_TEMPLATE_SPECS[idx] if 0 <= idx < len(EVENT_TEMPLATE_SPECS) else EVENT_TEMPLATE_SPECS[0]
 
-    def on_tpl_type_changed(self, _idx: int) -> None:
+    def _get_current_tpl_key(self) -> str:
+        return self._get_current_tpl_spec()["key"]
+
+    def _refresh_tpl_scope_ui(self) -> None:
+        spec = self._get_current_tpl_spec()
+        is_zh = self.current_lang == "zh"
+        if hasattr(self, "lbl_tpl_scope_badge"):
+            scope_txt = spec["scope_zh"] if is_zh else spec["scope_en"]
+            if spec.get("event_type") == "raid":
+                accent, bg = "#8fd4ae", "rgba(143, 212, 174, 24)"
+            elif spec.get("isolated"):
+                accent, bg = ACCENT_CYAN, "rgba(137, 220, 235, 22)"
+            elif spec.get("is_high"):
+                accent, bg = ACCENT_YELLOW, "rgba(249, 226, 175, 22)"
+            else:
+                accent, bg = ACCENT_BLUE, "rgba(122, 162, 247, 22)"
+            self.lbl_tpl_scope_badge.setText(f"● {scope_txt}")
+            self.lbl_tpl_scope_badge.setStyleSheet(
+                f"font-size: 11px; font-weight: bold; color: {accent}; "
+                f"background-color: {bg}; border: 1px solid {BORDER_SUBTLE}; padding: 4px 8px;"
+            )
+        if hasattr(self, "tpl_var_buttons"):
+            allowed = set(spec.get("vars", ()))
+            for tok, btn in self.tpl_var_buttons.items():
+                btn.setVisible(tok in allowed)
+        self._update_preview_stage_hint()
+
+    def _update_preview_stage_hint(self) -> None:
+        if not hasattr(self, "lbl_drag_hint"):
+            return
+        is_zh = self.current_lang == "zh"
+        if getattr(self, "_preview_template_mode", False):
+            spec = self._get_current_tpl_spec()
+            lbl = spec["label_zh"] if is_zh else spec["label_en"]
+            self.lbl_drag_hint.setText(
+                f"範本即時預覽：{lbl}" if is_zh else f"Live Template Preview: {lbl}"
+            )
+            self.lbl_drag_hint.setStyleSheet(
+                f"font-size: 11px; font-weight: bold; color: {ACCENT_CYAN}; background-color: {BG_CRUST}; "
+                f"border: 1px solid {ACCENT_CYAN}; border-radius: 0px; padding: 2px 8px;"
+            )
+        else:
+            self.lbl_drag_hint.setText(
+                "拖曳調整座標 · 雙擊重設" if is_zh else "Drag to reposition · Double-click reset"
+            )
+            self.lbl_drag_hint.setStyleSheet(
+                f"font-size: 11px; color: {TEXT_MUTED}; background-color: {BG_CRUST}; "
+                f"border: 1px solid {BORDER_SUBTLE}; border-radius: 0px; padding: 2px 8px;"
+            )
+
+    def build_preview_card_for_current_template(self, avatar_to_use: str) -> dict:
+        """依據目前「事件文案與測試」選取的事件類型，即時組出所見即所得預覽卡片。"""
         cfg = self.get_active_profile()
-        key = self._get_current_tpl_key()
+        spec = self._get_current_tpl_spec()
+        is_zh = self.current_lang == "zh"
+        key = spec["key"]
+        ev_type = spec["event_type"]
+        is_high = bool(spec.get("is_high", False))
+        bg_list = cfg.get("bg_list", [])
+        std_bg = bg_list[0] if bg_list else ""
+        bg_path = (cfg.get("high_bg_path", "") or std_bg) if is_high else std_bg
+        default_tpl = cfg.get("template", self.get_text("default_tpl"))
+        tpl = cfg.get(key, default_tpl)
+
+        if ev_type == "raid":
+            name = "友台實況主" if is_zh else "Friendly Streamer"
+            msg = f"「{name}」帶著 128 位觀眾降落直播間！" if is_zh else f"{name} raided with 128 viewers!"
+            text = tpl.replace("{name}", name).replace("{msg}", msg)
+        elif ev_type == "milestone":
+            name = "老粉觀眾" if is_zh else "Loyal Member"
+            t_txt = ("已訂閱 6 個月" if spec["source"] == "Twitch" else "已成為會員 12 個月") if is_zh else "Member for 12 months"
+            msg = "繼續支持頻道！" if is_zh else "Happy to support the channel!"
+            text = tpl.replace("{name}", name).replace("{time}", t_txt).replace("{msg}", msg)
+        elif ev_type == "gift":
+            name = "熱情觀眾" if is_zh else "Generous Viewer"
+            cnt = "10" if spec["source"] == "Twitch" else "5"
+            text = tpl.replace("{name}", name).replace("{amount}", cnt)
+        else:
+            name = "觀眾名稱" if is_zh else "Sponsor Name"
+            amt_map = {
+                "high_template": "5,000 TWD",
+                "twitch_template": "500 小奇點" if is_zh else "500 Bits",
+                "ecpay_template": "300 TWD",
+                "hivebee_template": "500 TWD",
+                "bmac_template": "15 USD",
+            }
+            amt = amt_map.get(key, "150 TWD")
+            msg = "感謝今天的直播，辛苦了！" if is_zh else "Thank you for the great stream!"
+            text = tpl.replace("{name}", name).replace("{amount}", amt).replace("{msg}", msg)
+
+        return {
+            "title": cfg.get(spec["title_key"], spec["default_title"]),
+            "name": name,
+            "text": text,
+            "avatar": avatar_to_use,
+            "bg_path": bg_path,
+            "is_high_tier": is_high,
+            "event_type": ev_type,
+        }
+
+    def on_tpl_type_changed(self, _idx: int, activate_preview: bool = True) -> None:
+        cfg = self.get_active_profile()
+        spec = self._get_current_tpl_spec()
+        key = spec["key"]
+        title_key = spec["title_key"]
         default_val = cfg.get("template", self.get_text("default_tpl"))
+        if hasattr(self, "tpl_title_input"):
+            self.tpl_title_input.blockSignals(True)
+            self.tpl_title_input.setText(cfg.get(title_key, spec["default_title"]))
+            self.tpl_title_input.blockSignals(False)
         self.tpl_input.blockSignals(True)
         self.tpl_input.setPlainText(cfg.get(key, default_val))
         self.tpl_input.blockSignals(False)
+        if activate_preview:
+            self._preview_template_mode = True
+        self._refresh_tpl_scope_ui()
+        if activate_preview:
+            self.refresh_all_previews()
 
     def _insert_tpl_var(self, token: str) -> None:
         if not hasattr(self, "tpl_input"):
@@ -5207,6 +5325,30 @@ class SCApp(QWidget):
         self.tpl_input.setTextCursor(cursor)
         self.tpl_input.setFocus()
 
+    def on_tpl_title_edited(self) -> None:
+        cfg = self.get_active_profile()
+        spec = self._get_current_tpl_spec()
+        title_key = spec["title_key"]
+        cfg[title_key] = self.tpl_title_input.text()
+
+        dlg = self.appearance_window
+        if dlg and dlg.isVisible():
+            title_map = {
+                "title": getattr(dlg, "title_input", None),
+                "high_title": getattr(dlg, "high_title_input", None),
+                "raid_title": getattr(dlg, "raid_title_input", None),
+            }
+            target_edit = title_map.get(title_key)
+            if target_edit is not None:
+                target_edit.blockSignals(True)
+                target_edit.setText(cfg[title_key])
+                target_edit.blockSignals(False)
+
+        self._preview_template_mode = True
+        self._update_preview_stage_hint()
+        self.save_config()
+        self.refresh_all_previews()
+
     def on_tpl_text_edited(self) -> None:
         cfg = self.get_active_profile()
         key = self._get_current_tpl_key()
@@ -5215,9 +5357,10 @@ class SCApp(QWidget):
         dlg = self.appearance_window
         if dlg and dlg.isVisible():
             mapping = {
-                "high_template": dlg.high_tpl_input,
-                "milestone_template": dlg.ms_tpl_input,
-                "gift_template": dlg.gift_tpl_input,
+                "high_template": getattr(dlg, "high_tpl_input", None),
+                "milestone_template": getattr(dlg, "ms_tpl_input", None),
+                "gift_template": getattr(dlg, "gift_tpl_input", None),
+                "raid_template": getattr(dlg, "raid_tpl_input", None),
             }
             target_edit = mapping.get(key)
             if target_edit is not None:
@@ -5225,12 +5368,14 @@ class SCApp(QWidget):
                 target_edit.setPlainText(cfg[key])
                 target_edit.blockSignals(False)
 
+        self._preview_template_mode = True
+        self._update_preview_stage_hint()
         self.save_config()
         self.refresh_all_previews()
 
     def load_profile_into_editor_ui(self) -> None:
         cfg = self.get_active_profile()
-        self.on_tpl_type_changed(self.tpl_type_combo.currentIndex())
+        self.on_tpl_type_changed(self.tpl_type_combo.currentIndex(), activate_preview=False)
         self.refresh_bg_list_widget()
         self.refresh_sticker_list()
         self.refresh_list_widget()
@@ -5321,10 +5466,20 @@ class SCApp(QWidget):
             cfg["high_template"] = dlg.high_tpl_input.toPlainText()
             cfg["milestone_template"] = dlg.ms_tpl_input.toPlainText()
             cfg["gift_template"] = dlg.gift_tpl_input.toPlainText()
+            if hasattr(dlg, "raid_title_input"):
+                cfg["raid_title"] = dlg.raid_title_input.text()
+            if hasattr(dlg, "raid_tpl_input"):
+                cfg["raid_template"] = dlg.raid_tpl_input.toPlainText()
 
-            # 若編輯頁正好選中相同範本，順便同步顯示
-            cur_key = self._get_current_tpl_key()
-            if cur_key in ("high_template", "milestone_template", "gift_template"):
+            # 若編輯頁正好選中相同範本或標題，順便同步顯示
+            cur_spec = self._get_current_tpl_spec()
+            cur_key = cur_spec["key"]
+            cur_title_key = cur_spec["title_key"]
+            if hasattr(self, "tpl_title_input") and cur_title_key in ("title", "high_title", "raid_title"):
+                self.tpl_title_input.blockSignals(True)
+                self.tpl_title_input.setText(cfg.get(cur_title_key, cur_spec["default_title"]))
+                self.tpl_title_input.blockSignals(False)
+            if cur_key in ("high_template", "milestone_template", "gift_template", "raid_template"):
                 self.tpl_input.blockSignals(True)
                 self.tpl_input.setPlainText(cfg[cur_key])
                 self.tpl_input.blockSignals(False)
@@ -5487,7 +5642,7 @@ class SCApp(QWidget):
         for i, st in enumerate(stickers, 1):
             name = os.path.basename(st.get("path", "貼紙"))
             high_tag = " [High-Tier]" if st.get("only_high") else ""
-            lock_tag = " 🔒" if st.get("locked") else ""
+            lock_tag = " [鎖定]" if st.get("locked") else ""
             dlg.sticker_list_widget.addItem(f"#{i} {name}{high_tag}{lock_tag}")
         dlg.sticker_list_widget.blockSignals(False)
 
@@ -5543,7 +5698,7 @@ class SCApp(QWidget):
 
             name = os.path.basename(stickers[row].get("path", "貼紙"))
             high_tag = " [High-Tier]" if stickers[row]["only_high"] else ""
-            lock_tag = " 🔒" if is_locked else ""
+            lock_tag = " [鎖定]" if is_locked else ""
             dlg.sticker_list_widget.item(row).setText(f"#{row+1} {name}{high_tag}{lock_tag}")
             self.save_config()
             self.refresh_all_previews()
@@ -5725,7 +5880,15 @@ class SCApp(QWidget):
         self.btn_obs_setup.setIcon(get_duotone_icon("alert", 14, "amber"))
         self.btn_obs_setup.setStyleSheet(AMBER_BTN_STYLE)
 
-    def _enqueue_alert(self, gif_file: str, audio_file: str, name: str, amt: str, msg: str) -> None:
+    def _enqueue_alert(
+        self,
+        gif_file: str,
+        audio_file: str,
+        name: str,
+        amt: str,
+        msg: str,
+        event_type: str = "sc",
+    ) -> None:
         cfg = self.get_active_profile()
         n_color = cfg.get("alert_name_color", "#ffeb3b")
         t_color = cfg.get("alert_font_color", "#ffffff")
@@ -5735,7 +5898,18 @@ class SCApp(QWidget):
         emote_px = max(20, int(font_size * 1.05))
         safe_msg = _format_msg_with_emotes(msg, size=emote_px)
 
-        alert_text = f"<span style='color: {n_color};'>{safe_name}</span> <span style='color: {t_color};'>贊助了 {safe_amt}</span>"
+        if event_type == "raid":
+            raid_title = html.escape((cfg.get("raid_title") or "揪團降落").strip() or "揪團降落")
+            suffix = f"{raid_title} · {safe_amt}" if (safe_amt and safe_amt != raid_title) else raid_title
+            alert_text = f"<span style='color: {n_color};'>{safe_name}</span> <span style='color: {t_color};'>{suffix}</span>"
+        elif event_type == "gift":
+            gift_lbl = safe_amt or html.escape(cfg.get("gift_title", "贈送會員"))
+            alert_text = f"<span style='color: {n_color};'>{safe_name}</span> <span style='color: {t_color};'>{gift_lbl}</span>"
+        elif event_type == "milestone":
+            ms_lbl = safe_amt or html.escape(cfg.get("milestone_title", "會員續訂"))
+            alert_text = f"<span style='color: {n_color};'>{safe_name}</span> <span style='color: {t_color};'>{ms_lbl}</span>"
+        else:
+            alert_text = f"<span style='color: {n_color};'>{safe_name}</span> <span style='color: {t_color};'>贊助了 {safe_amt}</span>"
         if safe_msg:
             alert_text += f"<br><span style='color: {t_color};'>{safe_msg}</span>"
 
@@ -6183,7 +6357,7 @@ class SCApp(QWidget):
                 tw_session_id = f"twitch_{channel_id}_{today_str}"
                 already_exists = any(r.get("session_id") == tw_session_id for r in self.revenue_records)
                 self.current_session_id = tw_session_id
-                self.current_session_title = f"💜 Twitch 直播 ({channel_id})"
+                self.current_session_title = f"Twitch 直播 ({channel_id})"
                 self.current_session_thumb = f"https://static-cdn.jtvnw.net/previews-ttv/live_user_{channel_id}-480x270.jpg"
                 self.audience_db.upsert_session(tw_session_id, self.current_session_title, self.current_session_thumb)
 
@@ -6212,12 +6386,12 @@ class SCApp(QWidget):
 
                 def _fetch_tw_meta(cid: str, sid: str):
                     session = get_http_session()
-                    tw_title = f"💜 Twitch 直播 ({cid})"
+                    tw_title = f"Twitch 直播 ({cid})"
                     tw_thumb = f"https://static-cdn.jtvnw.net/previews-ttv/live_user_{cid}-480x270.jpg"
                     try:
                         r_title = session.get(f"https://decapi.me/twitch/title/{cid}", timeout=4)
                         if r_title.status_code == 200 and r_title.text.strip() and "offline" not in r_title.text.lower():
-                            tw_title = f"💜 {r_title.text.strip()}"
+                            tw_title = f"Twitch · {r_title.text.strip()}"
                         r_up = session.get(f"https://decapi.me/twitch/uptime/{cid}", timeout=4)
                         if r_up.status_code == 200 and "offline" in r_up.text.lower():
                             r_av = session.get(f"https://decapi.me/twitch/avatar/{cid}", timeout=4)
@@ -6265,6 +6439,7 @@ class SCApp(QWidget):
                 card.get("name", "Anonymous"),
                 card.get("raw_amount_str", ""),
                 card.get("raw_msg", "").strip(),
+                event_type=card.get("event_type", "sc"),
             )
 
         # 連動幸運轉盤：若已設定斗內額度，確定斗內動畫播畢後才平滑淡入開轉
@@ -6297,7 +6472,7 @@ class SCApp(QWidget):
         self.refresh_all_previews()
         self.is_refreshing_ui = False
 
-    def reapply_settings_to_all_cards(self) -> None:
+    def reapply_settings_to_all_cards(self, interactive: bool = False) -> None:
         if not self.cards:
             return
         cfg = self.get_active_profile()
@@ -6306,6 +6481,25 @@ class SCApp(QWidget):
         bg_list = cfg.get("bg_list", [])
         default_tpl = cfg.get("template", self.get_text("default_tpl"))
 
+        manual_count = sum(1 for c in self.cards if c.get("manual_edited", False))
+        overwrite_manual = False
+        if interactive and manual_count > 0:
+            box = QMessageBox(self)
+            box.setWindowTitle("套用至全部卡片")
+            box.setIcon(QMessageBox.Question)
+            box.setText(f"目前清單中有 {manual_count} 張您手動修改過的卡片。")
+            box.setInformativeText("請問要保留這些卡片的手動文字，還是全部重套為最新範本？")
+            btn_keep = box.addButton("保留手動修改（推薦）", QMessageBox.AcceptRole)
+            btn_overwrite = box.addButton("全部覆蓋為最新範本", QMessageBox.DestructiveRole)
+            btn_cancel = box.addButton("取消", QMessageBox.RejectRole)
+            box.setDefaultButton(btn_keep)
+            box.exec_()
+            clicked = box.clickedButton()
+            if clicked == btn_cancel:
+                return
+            overwrite_manual = clicked == btn_overwrite
+
+        preserved = 0
         for c in self.cards:
             name = c.get("name", "Viewer")
             is_high = c.get("is_high_tier", False)
@@ -6314,13 +6508,26 @@ class SCApp(QWidget):
             if use_default and default_avatar:
                 c["avatar"] = default_avatar
 
-            if ev_type == "raid":
+            if ev_type == "raid" or is_high:
                 c["bg_path"] = cfg.get("high_bg_path", "") or (random.choice(bg_list) if bg_list else "")
-                # 修復 v0.6 Bug：統一讀取 raid_template（相容舊鍵名）
+            else:
+                c["bg_path"] = random.choice(bg_list) if bg_list else ""
+
+            if c.get("manual_edited", False) and not overwrite_manual:
+                preserved += 1
+                continue
+            if overwrite_manual:
+                c.pop("manual_edited", None)
+
+            if ev_type == "raid":
+                # 舊版寫死的「揪團降落／頻道降落」標題清空，改由 raid_title 動態套用
+                if c.get("title") in ("揪團降落", "頻道降落") or overwrite_manual:
+                    c["title"] = ""
                 tpl = cfg.get("raid_template", "感謝 {name} 帶隊前來\n{msg}")
                 c["text"] = tpl.replace("{name}", name).replace("{msg}", c.get("raw_msg", ""))
             elif is_high:
-                c["bg_path"] = cfg.get("high_bg_path", "") or (random.choice(bg_list) if bg_list else "")
+                if overwrite_manual:
+                    c["title"] = ""
                 tpl = cfg.get("high_template", "感謝 {name} 大額贊助 {amount}\n{msg}")
                 c["text"] = (
                     tpl.replace("{name}", name)
@@ -6328,7 +6535,8 @@ class SCApp(QWidget):
                     .replace("{msg}", c.get("raw_msg", ""))
                 )
             elif ev_type == "milestone":
-                c["bg_path"] = random.choice(bg_list) if bg_list else ""
+                if overwrite_manual:
+                    c["title"] = ""
                 tpl = (
                     cfg.get("twitch_sub_template", cfg.get("milestone_template", "感謝 {name} {time}\n{msg}"))
                     if c.get("source") == "Twitch"
@@ -6340,7 +6548,8 @@ class SCApp(QWidget):
                     .replace("{msg}", c.get("raw_msg", ""))
                 )
             elif ev_type == "gift":
-                c["bg_path"] = random.choice(bg_list) if bg_list else ""
+                if overwrite_manual:
+                    c["title"] = ""
                 tpl = (
                     cfg.get("twitch_gift_template", cfg.get("gift_template", "感謝 {name} 贈送 {amount} 份會員"))
                     if c.get("source") == "Twitch"
@@ -6348,7 +6557,8 @@ class SCApp(QWidget):
                 )
                 c["text"] = tpl.replace("{name}", name).replace("{amount}", str(c.get("gift_count", "1")))
             else:
-                c["bg_path"] = random.choice(bg_list) if bg_list else ""
+                if overwrite_manual:
+                    c["title"] = ""
                 tpl_key = {
                     "ecpay": "ecpay_template",
                     "hivebee": "hivebee_template",
@@ -6365,14 +6575,23 @@ class SCApp(QWidget):
         self.save_cards()
         self.refresh_list_widget()
         self.refresh_all_previews()
+        if interactive:
+            if preserved > 0:
+                self.show_toast(f"已更新卡片範本（已保留 {preserved} 張手動編輯卡片）")
+            else:
+                self.show_toast(f"已將最新範本套用至全部 {len(self.cards)} 張卡片")
+
+    def _format_card_list_label(self, idx_1based: int, card: dict) -> str:
+        test_mark = " (測試)" if card.get("is_test", False) else ""
+        manual_mark = " [自訂]" if card.get("manual_edited", False) else ""
+        return f"#{idx_1based} {card.get('name', 'Viewer')}{test_mark}{manual_mark}"
 
     def refresh_list_widget(self) -> None:
         curr_row = self.card_list_widget.currentRow()
         self.card_list_widget.blockSignals(True)
         self.card_list_widget.clear()
         for i, card in enumerate(self.cards, 1):
-            test_mark = " (測試)" if card.get("is_test", False) else ""
-            self.card_list_widget.addItem(f"#{i} {card.get('name', 'Viewer')}{test_mark}")
+            self.card_list_widget.addItem(self._format_card_list_label(i, card))
         self.card_list_widget.blockSignals(False)
 
         if self.cards:
@@ -6382,6 +6601,8 @@ class SCApp(QWidget):
 
     def on_select_card(self, row: int) -> None:
         if 0 <= row < len(self.cards):
+            self._preview_template_mode = False
+            self._update_preview_stage_hint()
             c = self.cards[row]
             for w in (self.edit_card_title, self.edit_name, self.edit_text):
                 w.blockSignals(True)
@@ -6395,11 +6616,13 @@ class SCApp(QWidget):
     def save_current_edit(self) -> None:
         row = self.card_list_widget.currentRow()
         if 0 <= row < len(self.cards):
+            self._preview_template_mode = False
+            self._update_preview_stage_hint()
             self.cards[row]["title"] = self.edit_card_title.text()
             self.cards[row]["name"] = clean_author_name(self.edit_name.text())
             self.cards[row]["text"] = self.edit_text.toPlainText()
-            test_mark = " (測試)" if self.cards[row].get("is_test", False) else ""
-            self.card_list_widget.item(row).setText(f"#{row+1} {self.cards[row]['name']}{test_mark}")
+            self.cards[row]["manual_edited"] = True
+            self.card_list_widget.item(row).setText(self._format_card_list_label(row + 1, self.cards[row]))
             self.save_cards()
             self.refresh_all_previews()
 
@@ -6479,10 +6702,10 @@ class SCApp(QWidget):
 
         QTimer.singleShot(1000, lambda: _fire(0))
         QTimer.singleShot(4500, lambda: _fire(1))
-        QTimer.singleShot(9500, lambda: _fire(4))
+        QTimer.singleShot(9500, lambda: _fire(3))
 
     def inject_selected_test_event(self) -> None:
-        idx = self.inject_type_combo.currentIndex()
+        idx = self.tpl_type_combo.currentIndex()
         names = ["小明", "阿華", "小美", "測試觀眾"] if self.current_lang == "zh" else ["Alex", "Chris", "Sam", "TestViewer"]
         name = random.choice(names)
         cfg = self.get_active_profile()
@@ -6515,38 +6738,39 @@ class SCApp(QWidget):
             c.update(overrides)
             return c
 
+        # 順序與 EVENT_TEMPLATE_SPECS / TEMPLATE_KEYS 100% 一致
         if idx == 0:
             amt, msg = "150 TWD", "這是一則一般 SuperChat 測試留言。"
             card = _base_card(text=default_tpl.replace("{name}", name).replace("{amount}", amt).replace("{msg}", msg), raw_amount_str=amt, raw_msg=msg, est_twd=150)
         elif idx == 1:
             amt, msg = "5,000 TWD", "今天的直播很精彩，辛苦了，記得多喝水休息。"
             tpl = cfg.get("high_template", "感謝 {name} 大額贊助 {amount}\n{msg}")
-            card = _base_card(title=cfg.get("high_title", "特別感謝"), text=tpl.replace("{name}", name).replace("{amount}", amt).replace("{msg}", msg), bg_path=cfg.get("high_bg_path") or std_bg, is_high_tier=True, raw_amount_str=amt, raw_msg=msg, est_twd=5000)
+            card = _base_card(title="", text=tpl.replace("{name}", name).replace("{amount}", amt).replace("{msg}", msg), bg_path=cfg.get("high_bg_path") or std_bg, is_high_tier=True, raw_amount_str=amt, raw_msg=msg, est_twd=5000)
         elif idx == 2:
+            amt, msg = "500 小奇點", "這是一則 Twitch 小奇點測試留言。"
+            tpl = cfg.get("twitch_template", default_tpl)
+            card = _base_card(text=tpl.replace("{name}", name).replace("{amount}", amt).replace("{msg}", msg), raw_amount_str=amt, raw_msg=msg, event_type="twitch_bits", source="Twitch", est_twd=225)
+        elif idx == 3:
+            amt, msg = "300 TWD", "這是一則綠界贊助測試留言。"
+            tpl = cfg.get("ecpay_template", default_tpl)
+            card = _base_card(text=tpl.replace("{name}", name).replace("{amount}", amt).replace("{msg}", msg), avatar=default_avatar, raw_amount_str=amt, raw_msg=msg, event_type="ecpay", source="ECPay", est_twd=300)
+        elif idx == 4:
+            amt, msg = "500 TWD", "這是一則 HiveBee 贊助測試留言。"
+            tpl = cfg.get("hivebee_template", default_tpl)
+            card = _base_card(text=tpl.replace("{name}", name).replace("{amount}", amt).replace("{msg}", msg), raw_amount_str=amt, raw_msg=msg, event_type="hivebee", source="HiveBee", est_twd=500)
+        elif idx == 5:
+            amt, msg = "15 USD", "Thanks for the great stream!"
+            tpl = cfg.get("bmac_template", default_tpl)
+            card = _base_card(text=tpl.replace("{name}", name).replace("{amount}", amt).replace("{msg}", msg), avatar=default_avatar, raw_amount_str=amt, raw_msg=msg, event_type="bmac", source="BMAC", est_twd=480)
+        elif idx == 6:
             t_txt, msg = "已成為會員 12 個月", "加入會員滿一年了，之後也會繼續支持。"
             tpl = cfg.get("milestone_template", "感謝 {name}\n{time}\n{msg}")
             card = _base_card(text=tpl.replace("{name}", name).replace("{time}", t_txt).replace("{msg}", msg), milestone_months=12, raw_time=t_txt, raw_msg=msg, event_type="milestone")
-        elif idx == 3:
+        elif idx == 7:
             cnt = "5"
             tpl = cfg.get("gift_template", "感謝 {name} 贈送了 {amount} 份會員")
             unit_price = min(self.member_tiers_cache.values()) if self.member_tiers_cache else 75
             card = _base_card(text=tpl.replace("{name}", name).replace("{amount}", cnt), gift_count=cnt, event_type="gift", est_twd=int(cnt) * unit_price)
-        elif idx == 4:
-            amt, msg = "300 TWD", "這是一則綠界贊助測試留言。"
-            tpl = cfg.get("ecpay_template", default_tpl)
-            card = _base_card(text=tpl.replace("{name}", name).replace("{amount}", amt).replace("{msg}", msg), avatar=default_avatar, raw_amount_str=amt, raw_msg=msg, event_type="ecpay", source="ECPay", est_twd=300)
-        elif idx == 5:
-            amt, msg = "500 TWD", "這是一則 HiveBee 贊助測試留言。"
-            tpl = cfg.get("hivebee_template", default_tpl)
-            card = _base_card(text=tpl.replace("{name}", name).replace("{amount}", amt).replace("{msg}", msg), raw_amount_str=amt, raw_msg=msg, event_type="hivebee", source="HiveBee", est_twd=500)
-        elif idx == 6:
-            amt, msg = "15 USD", "Thanks for the great stream!"
-            tpl = cfg.get("bmac_template", default_tpl)
-            card = _base_card(text=tpl.replace("{name}", name).replace("{amount}", amt).replace("{msg}", msg), avatar=default_avatar, raw_amount_str=amt, raw_msg=msg, event_type="bmac", source="BMAC", est_twd=480)
-        elif idx == 7:
-            amt, msg = "500 小奇點", "這是一則 Twitch 小奇點測試留言。"
-            tpl = cfg.get("twitch_template", default_tpl)
-            card = _base_card(text=tpl.replace("{name}", name).replace("{amount}", amt).replace("{msg}", msg), raw_amount_str=amt, raw_msg=msg, event_type="twitch_bits", source="Twitch", est_twd=225)
         elif idx == 8:
             t_txt, msg = "已訂閱 6 個月", "訂閱滿 6 個月了，繼續支持頻道。"
             tpl = cfg.get("twitch_sub_template", cfg.get("milestone_template", "感謝 {name}\n{time}\n{msg}"))
@@ -6559,9 +6783,11 @@ class SCApp(QWidget):
             raider = "友台實況主"
             msg = f"「{raider}」帶領了 128 位觀眾來到直播間，歡迎大家。"
             tpl = cfg.get("raid_template", "感謝 {name} 帶隊前來\n{msg}")
-            card = _base_card(title="頻道降落", name=raider, text=tpl.replace("{name}", raider).replace("{msg}", msg), bg_path=cfg.get("high_bg_path") or std_bg, is_high_tier=True, raw_amount_str="128 人降落", raw_msg=msg, event_type="raid")
+            card = _base_card(title="", name=raider, text=tpl.replace("{name}", raider).replace("{msg}", msg), bg_path=cfg.get("high_bg_path") or std_bg, is_high_tier=True, raw_amount_str="128 人降落", raw_msg=msg, event_type="raid")
 
         self.on_sc_received(card)
+        if self.cards:
+            self.card_list_widget.setCurrentRow(len(self.cards) - 1)
 
     # ==========================================
     # 設定檔與歷史資料讀寫 (原子寫入 + 安全背景巡檢)

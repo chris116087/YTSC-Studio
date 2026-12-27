@@ -33,6 +33,7 @@ from theme import (
     DANGER_BTN_STYLE,
     MAIN_STYLESHEET,
     SUB_TAB_STYLE,
+    TEXT_MUTED,
 )
 from widgets_common import CardPreviewCanvasWidget, GradientBarWidget, LabeledSliderWidget, NoFocusItemDelegate
 
@@ -71,7 +72,7 @@ class AppearanceSettingsDialog(QWidget):
         self.tabs.setIconSize(QSize(15, 15))
         main_layout.addWidget(self.tabs, 0)
 
-        def create_section_card(title_text: str):
+        def create_section_card(title_text: str, icon_name: str = "layers", tone: str = "blue"):
             card = QFrame()
             card.setObjectName("SecCard")
             card.setStyleSheet(
@@ -87,9 +88,16 @@ class AppearanceSettingsDialog(QWidget):
             vbox = QVBoxLayout(card)
             vbox.setContentsMargins(14, 10, 14, 10)
             vbox.setSpacing(6)
+            hdr = QHBoxLayout()
+            hdr.setSpacing(7)
+            ico = QLabel()
+            ico.setPixmap(get_duotone_pixmap(icon_name, 15, tone))
             lbl = QLabel(title_text)
             lbl.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {ACCENT_BLUE};")
-            vbox.addWidget(lbl)
+            hdr.addWidget(ico)
+            hdr.addWidget(lbl)
+            hdr.addStretch()
+            vbox.addLayout(hdr)
             return card, vbox
 
         # =========================================================
@@ -100,7 +108,7 @@ class AppearanceSettingsDialog(QWidget):
         tab1_layout.setContentsMargins(8, 8, 8, 8)
         tab1_layout.setSpacing(8)
 
-        card_font, layout_font = create_section_card("🔤 文字與字型排版 (Typography)")
+        card_font, layout_font = create_section_card("文字與字型排版 (Typography)", "edit", "blue")
         row_font = QHBoxLayout()
         row_font.addWidget(QLabel("預設標題:"))
         self.title_input = QLineEdit(cfg.get("title", "Title"))
@@ -140,7 +148,7 @@ class AppearanceSettingsDialog(QWidget):
         layout_font.addLayout(row_font)
         tab1_layout.addWidget(card_font)
 
-        card_color, layout_color = create_section_card("🎨 色彩與漸層設定 (Colors & Gradients)")
+        card_color, layout_color = create_section_card("色彩與漸層設定 (Colors & Gradients)", "palette", "purple")
         row_color_top = QHBoxLayout()
         self.gradient_check = QCheckBox("啟用漸層色彩 / Gradient")
         self.gradient_check.setChecked(cfg.get("enable_gradient", True))
@@ -185,7 +193,7 @@ class AppearanceSettingsDialog(QWidget):
         layout_color.addLayout(grad_side_h)
         tab1_layout.addWidget(card_color)
 
-        card_effect, layout_effect = create_section_card("✨ 排版陰影與底圖透明度 (Effects & Opacity)")
+        card_effect, layout_effect = create_section_card("排版陰影與底圖透明度 (Effects & Opacity)", "sparkle", "cyan")
         row_eff1 = QHBoxLayout()
         self.shadow_check = QCheckBox("文字陰影")
         self.shadow_check.setChecked(cfg.get("enable_shadow", False))
@@ -253,7 +261,7 @@ class AppearanceSettingsDialog(QWidget):
         tab2_layout.setContentsMargins(8, 8, 8, 8)
         tab2_layout.setSpacing(8)
 
-        card_pos, layout_pos = create_section_card("📐 卡片內部元素座標 (Element Positions)")
+        card_pos, layout_pos = create_section_card("卡片內部元素座標 (Element Positions)", "layers", "blue")
         title_xy_box = QHBoxLayout()
         title_xy_box.setSpacing(12)
         title_xy_box.addWidget(QLabel("標題:"))
@@ -300,7 +308,7 @@ class AppearanceSettingsDialog(QWidget):
         layout_pos.addLayout(avatar_xy_box)
         tab2_layout.addWidget(card_pos)
 
-        card_flow, layout_flow = create_section_card("🌊 卡片規格與瀑布流滾動 (Metrics & Scroll)")
+        card_flow, layout_flow = create_section_card("卡片規格與瀑布流滾動 (Metrics & Scroll)", "waterfall", "cyan")
         metrics_row = QHBoxLayout()
         metrics_row.setSpacing(10)
         self.card_w_ctrl = LabeledSliderWidget("卡寬 W", 200, 900, cfg.get("card_width", 440))
@@ -377,7 +385,7 @@ class AppearanceSettingsDialog(QWidget):
         layout_bg.addLayout(bg_btn_h)
         left_col.addWidget(card_bg)
 
-        card_av, layout_av = create_section_card("👤 預設頭像管理 (無頭像平台自動墊底)")
+        card_av, layout_av = create_section_card("預設頭像管理 (無頭像平台自動墊底)", "audience", "blue")
         self.use_default_avatar_check = QCheckBox("強制所有卡片使用下方預設頭像")
         self.use_default_avatar_check.setChecked(cfg.get("use_default_avatar", False))
         self.use_default_avatar_check.stateChanged.connect(self.main_app.update_settings)
@@ -422,7 +430,7 @@ class AppearanceSettingsDialog(QWidget):
         st_chk_h = QHBoxLayout()
         self.st_only_high_check = QCheckBox("僅大額顯示")
         self.st_only_high_check.stateChanged.connect(self.main_app.on_current_sticker_changed)
-        self.st_locked_check = QCheckBox("鎖定位置 🔒")
+        self.st_locked_check = QCheckBox("鎖定位置")
         self.st_locked_check.stateChanged.connect(self.main_app.on_current_sticker_changed)
         st_chk_h.addWidget(self.st_only_high_check)
         st_chk_h.addWidget(self.st_locked_check)
@@ -458,7 +466,7 @@ class AppearanceSettingsDialog(QWidget):
         tab4_layout.setContentsMargins(8, 8, 8, 8)
         tab4_layout.setSpacing(8)
 
-        card_ht_top, layout_ht_top = create_section_card("🌟 大額贊助門檻、標題與專屬背景 (High-Tier Basic)")
+        card_ht_top, layout_ht_top = create_section_card("大額贊助門檻、標題與專屬背景 (High-Tier Basic)", "crown", "amber")
         ht_row1 = QHBoxLayout()
         ht_row1.addWidget(QLabel("觸發門檻:"))
         self.high_threshold_spin = QSpinBox()
@@ -507,7 +515,7 @@ class AppearanceSettingsDialog(QWidget):
         layout_ht_top.addLayout(ht_bg_row)
         tab4_layout.addWidget(card_ht_top)
 
-        card_ht_col, layout_ht_col = create_section_card("🎨 大額專屬色彩與漸層 (High-Tier Colors)")
+        card_ht_col, layout_ht_col = create_section_card("大額專屬色彩與漸層 (High-Tier Colors)", "palette", "amber")
         ht_col_row = QHBoxLayout()
         self.high_gradient_check = QCheckBox("啟用大額專屬漸層")
         self.high_gradient_check.setChecked(cfg.get("high_enable_gradient", True))
@@ -552,11 +560,16 @@ class AppearanceSettingsDialog(QWidget):
         layout_ht_col.addLayout(ht_grad_h)
         tab4_layout.addWidget(card_ht_col)
 
-        card_ht_tpl, layout_ht_tpl = create_section_card("📝 大額與特殊事件範本快速編輯")
-        tpl_3col = QHBoxLayout()
+        card_ht_tpl, layout_ht_tpl = create_section_card("大額與特殊事件範本快速編輯", "edit", "cyan")
+        tpl_note = QLabel("提示：揪團降落與大額贊助共用外觀背景／配色，但「標題」與「內文範本」各自獨立、不會互相影響。")
+        tpl_note.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px;")
+        tpl_note.setWordWrap(True)
+        layout_ht_tpl.addWidget(tpl_note)
+
+        tpl_4col = QHBoxLayout()
 
         v_t1 = QVBoxLayout()
-        v_t1.addWidget(QLabel("大額範本:"))
+        v_t1.addWidget(QLabel("大額斗內範本:"))
         self.high_tpl_input = QTextEdit()
         self.high_tpl_input.setFixedHeight(52)
         self.high_tpl_input.setPlainText(cfg.get("high_template", "感謝 {name} 大額贊助 {amount}\n{msg}"))
@@ -579,10 +592,26 @@ class AppearanceSettingsDialog(QWidget):
         self.gift_tpl_input.textChanged.connect(self.main_app.update_settings)
         v_t3.addWidget(self.gift_tpl_input)
 
-        tpl_3col.addLayout(v_t1, 1)
-        tpl_3col.addLayout(v_t2, 1)
-        tpl_3col.addLayout(v_t3, 1)
-        layout_ht_tpl.addLayout(tpl_3col)
+        v_t4 = QVBoxLayout()
+        raid_hdr = QHBoxLayout()
+        raid_hdr.setSpacing(4)
+        raid_hdr.addWidget(QLabel("降落標題:"))
+        self.raid_title_input = QLineEdit(cfg.get("raid_title", "揪團降落"))
+        self.raid_title_input.setPlaceholderText("揪團降落")
+        self.raid_title_input.textChanged.connect(self.main_app.update_settings)
+        raid_hdr.addWidget(self.raid_title_input, 1)
+        v_t4.addLayout(raid_hdr)
+        self.raid_tpl_input = QTextEdit()
+        self.raid_tpl_input.setFixedHeight(52)
+        self.raid_tpl_input.setPlainText(cfg.get("raid_template", "感謝 {name} 帶隊前來\n{msg}"))
+        self.raid_tpl_input.textChanged.connect(self.main_app.update_settings)
+        v_t4.addWidget(self.raid_tpl_input)
+
+        tpl_4col.addLayout(v_t1, 1)
+        tpl_4col.addLayout(v_t2, 1)
+        tpl_4col.addLayout(v_t3, 1)
+        tpl_4col.addLayout(v_t4, 1)
+        layout_ht_tpl.addLayout(tpl_4col)
         tab4_layout.addWidget(card_ht_tpl)
         tab4_layout.addStretch()
 

@@ -346,10 +346,10 @@ class OBSWaterfallWindow(QWidget):
 
     def contextMenuEvent(self, event) -> None:
         menu = QMenu(self)
-        act_test = menu.addAction("💸 發送測試卡片")
-        act_clear = menu.addAction("🧹 清空畫面卡片")
+        act_test = menu.addAction("發送測試卡片")
+        act_clear = menu.addAction("清空畫面卡片")
         menu.addSeparator()
-        act_close = menu.addAction("❌ 關閉瀑布流視窗")
+        act_close = menu.addAction("關閉瀑布流視窗")
         chosen = menu.exec_(event.globalPos())
         if chosen == act_test:
             if hasattr(self.main_app, "inject_selected_test_event"):
@@ -686,10 +686,10 @@ class OBSAlertWindow(QWidget):
 
     def contextMenuEvent(self, event) -> None:
         menu = QMenu(self)
-        act_test = menu.addAction("🎬 播放測試動畫")
-        act_stop = menu.addAction("⏹ 停止目前動畫")
+        act_test = menu.addAction("播放測試動畫")
+        act_stop = menu.addAction("停止目前動畫")
         menu.addSeparator()
-        act_close = menu.addAction("❌ 關閉動畫視窗")
+        act_close = menu.addAction("關閉動畫視窗")
         chosen = menu.exec_(event.globalPos())
         if chosen == act_test:
             self._trigger_test_alert()

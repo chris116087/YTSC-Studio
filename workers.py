@@ -686,7 +686,7 @@ class ChatWorker(BaseWorker):
                     self.sc_received.emit(
                         {
                             "msg_id": action_id,
-                            "title": "揪團降落",
+                            "title": "",
                             "name": raider_name,
                             "text": _format_tpl(tpl, name=raider_name, msg=full_msg),
                             "avatar": avatar_url,
@@ -1757,7 +1757,7 @@ class TwitchWorker(BaseWorker):
                     self.sc_received.emit(
                         {
                             "msg_id": msg_id or f"tw_raid_{time.time()}",
-                            "title": "揪團降落",
+                            "title": "",
                             "name": raider_name,
                             "text": _format_tpl(tpl, name=raider_name, msg=raw_msg),
                             "avatar": avatar,

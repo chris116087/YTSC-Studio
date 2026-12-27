@@ -425,14 +425,14 @@ class OBSInteractiveOverlayWindow(QWidget):
 
     def contextMenuEvent(self, event) -> None:
         menu = QMenu(self)
-        act_roll_now = menu.addAction("🎰 立即測試抽獎動畫")
-        act_test_gw = menu.addAction("🎁 灌入抽獎測試名單")
-        act_test_poll = menu.addAction("📊 灌入投票測試票數")
+        act_roll_now = menu.addAction("立即測試抽獎動畫")
+        act_test_gw = menu.addAction("灌入抽獎測試名單")
+        act_test_poll = menu.addAction("灌入投票測試票數")
         menu.addSeparator()
         act_gw = menu.addAction("切換顯示：抽獎面板")
         act_poll = menu.addAction("切換顯示：即時投票")
         menu.addSeparator()
-        act_close = menu.addAction("❌ 關閉互動工具視窗")
+        act_close = menu.addAction("關閉互動工具視窗")
         chosen = menu.exec_(event.globalPos())
         if chosen == act_roll_now:
             if not self.engine.gw_participants:
@@ -1218,7 +1218,7 @@ class InteractiveToolDialog(QWidget):
         scv.setContentsMargins(14, 12, 14, 12)
         scv.setSpacing(10)
 
-        lbl_st_hdr = QLabel("🎨 自訂 OBS 互動視窗配色與貼紙（調完後可按上方「另存風格」收藏）")
+        lbl_st_hdr = QLabel("自訂 OBS 互動視窗配色與貼紙（調完後可按上方「另存風格」收藏）")
         lbl_st_hdr.setStyleSheet(f"font-size: 12px; font-weight: bold; color: {ACCENT_CYAN};")
         scv.addWidget(lbl_st_hdr)
 

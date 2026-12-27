@@ -805,7 +805,7 @@ def fetch_youtube_membership_tiers_detailed(
             return (
                 {},
                 "YouTube 限制未登入狀態讀取會員價格表。\n"
-                "👉 你可以匯入自己的 YouTube cookies.txt 一鍵自動抓取，或在下方直接新增你的會員等級與價格（設定一次即永久記憶，聊天室也會自動學習新等級名稱）。",
+                "你可以匯入自己的 YouTube cookies.txt 一鍵自動抓取，或在下方直接新增你的會員等級與價格（設定一次即永久記憶，聊天室也會自動學習新等級名稱）。",
             )
         return {}, f"YouTube 會員價格 API 回應 HTTP {resp.status_code}（請確認 cookies.txt 是否仍有效，或於下方手動編輯）"
     except Exception as e:

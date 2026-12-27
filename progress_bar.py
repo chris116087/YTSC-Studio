@@ -674,9 +674,9 @@ class OBSProgressBarWindow(QWidget):
 
     def contextMenuEvent(self, event) -> None:
         menu = QMenu(self)
-        act_test = menu.addAction("🎉 測試達標慶祝特效")
+        act_test = menu.addAction("測試達標慶祝特效")
         menu.addSeparator()
-        act_close = menu.addAction("❌ 關閉進度條視窗")
+        act_close = menu.addAction("關閉進度條視窗")
         chosen = menu.exec_(event.globalPos())
         if chosen == act_test:
             pb = self.get_active_pb()
@@ -1521,7 +1521,7 @@ class ProgressBarSettingsDialog(QWidget):
 
     def save_and_apply(self) -> None:
         if not self.current_pb_data:
-            ToastNotification("⚠️ 請先點擊左下角的「➕ 新增進度條」！", self)
+            ToastNotification("⚠️ 請先點擊左下角的「新增進度條」！", self)
             return
 
         self.save_to_current_pb_memory()

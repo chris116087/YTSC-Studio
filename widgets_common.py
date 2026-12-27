@@ -851,7 +851,14 @@ class CardPreviewCanvasWidget(QWidget):
             else -1
         )
 
-        if is_editor_canvas and 0 <= selected_row < len(self.main_app.cards):
+        if (
+            hasattr(self.main_app, "preview_canvas")
+            and self is self.main_app.preview_canvas
+            and getattr(self.main_app, "_preview_template_mode", False)
+            and hasattr(self.main_app, "build_preview_card_for_current_template")
+        ):
+            card = self.main_app.build_preview_card_for_current_template(avatar_to_use)
+        elif is_editor_canvas and 0 <= selected_row < len(self.main_app.cards):
             card = self.main_app.cards[selected_row]
         elif self.is_high_tier_preview:
             tpl = cfg.get("high_template", "感謝 {name} 大額贊助 {amount}\n{msg}")

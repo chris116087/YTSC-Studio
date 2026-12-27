@@ -124,7 +124,7 @@ def _default_chat_style(name: str = "預設聊天室") -> dict:
         "slide_animation": True,
         # 初見觀眾專屬標記
         "enable_first_badge": True,
-        "first_badge_text": "🌱 初見",
+        "first_badge_text": "初見",
         "first_badge_bg": "#7dd3fc",
         "first_badge_text_color": "#0b192c",
         "first_border_color": "#93c5fd",
@@ -735,7 +735,7 @@ class OBSLiveChatWindow(QWidget):
             painter.drawRoundedRect(hint_rect, 10, 10)
             painter.setPen(QColor(200, 210, 235, 200))
             painter.setFont(QFont(cfg.get("font_family", "微軟正黑體"), 10))
-            painter.drawText(hint_rect, Qt.AlignCenter, "💬 即時聊天室就緒（拖曳移動 / 右下角調整大小 / 右鍵選單）")
+            painter.drawText(hint_rect, Qt.AlignCenter, "即時聊天室就緒（拖曳移動 / 右下角調整大小 / 右鍵選單）")
             return
 
         # 從底部往上堆疊繪製最新訊息
@@ -804,11 +804,11 @@ class OBSLiveChatWindow(QWidget):
 
     def contextMenuEvent(self, event) -> None:
         menu = QMenu(self)
-        act_test = menu.addAction("💬 發送測試訊息")
-        act_first = menu.addAction("🌱 發送初見測試")
-        act_clear = menu.addAction("🧹 清空畫面訊息")
+        act_test = menu.addAction("發送測試訊息")
+        act_first = menu.addAction("發送初見測試")
+        act_clear = menu.addAction("清空畫面訊息")
         menu.addSeparator()
-        act_close = menu.addAction("❌ 關閉聊天室視窗")
+        act_close = menu.addAction("關閉聊天室視窗")
         chosen = menu.exec_(event.globalPos())
         if chosen == act_test:
             self.add_message({"platform": "YouTube", "name": "小明", "message": "安安，今天直播辛苦了。", "is_first_time": False})
@@ -1274,7 +1274,9 @@ class LiveChatSettingsDialog(QWidget):
         self.bg_path_input = QLineEdit()
         self.bg_path_input.setPlaceholderText("可選：自訂卡片背景圖片 (.png / .jpg)...")
         self.bg_path_input.setReadOnly(True)
-        btn_pick_bg = QPushButton("🖼️ 選背景圖")
+        btn_pick_bg = QPushButton(" 選背景圖")
+        btn_pick_bg.setIcon(get_duotone_icon("upload", 14, "blue"))
+        btn_pick_bg.setIconSize(QSize(14, 14))
         btn_pick_bg.clicked.connect(self._pick_bg_image)
         btn_clear_bg = QPushButton("清除")
         btn_clear_bg.clicked.connect(self._clear_bg_image)
@@ -1376,7 +1378,7 @@ class LiveChatSettingsDialog(QWidget):
         r_txt = QHBoxLayout()
         r_txt.addWidget(QLabel("初見標籤文字:"))
         self.first_badge_input = QLineEdit()
-        self.first_badge_input.setPlaceholderText("例如：🌱 初見、✨ NEW、初次來訪")
+        self.first_badge_input.setPlaceholderText("例如：初見、NEW、初次來訪")
         self.first_badge_input.textChanged.connect(self._on_ui_changed)
         r_txt.addWidget(self.first_badge_input, 1)
         v.addLayout(r_txt)
@@ -1434,7 +1436,7 @@ class LiveChatSettingsDialog(QWidget):
         chk_r = QHBoxLayout()
         self.chk_st_front = QCheckBox("顯示於文字上層")
         self.chk_st_only_first = QCheckBox("僅初見觀眾顯示")
-        self.chk_st_locked = QCheckBox("🔒 鎖定位置")
+        self.chk_st_locked = QCheckBox("鎖定位置")
         chk_r.addWidget(self.chk_st_front)
         chk_r.addWidget(self.chk_st_only_first)
         chk_r.addWidget(self.chk_st_locked)
@@ -1584,7 +1586,7 @@ class LiveChatSettingsDialog(QWidget):
         # 初見
         self.chk_enable_first.setChecked(bool(cfg.get("enable_first_badge", True)))
         self.chk_first_whole_session.setChecked(bool(cfg.get("first_mark_whole_session", True)))
-        self.first_badge_input.setText(cfg.get("first_badge_text", "🌱 初見"))
+        self.first_badge_input.setText(cfg.get("first_badge_text", "初見"))
         self._style_color_btn(self.btn_first_badge_bg, cfg.get("first_badge_bg", "#22c55e"))
         self._style_color_btn(self.btn_first_badge_fg, cfg.get("first_badge_text_color", "#071a0e"))
         self._style_color_btn(self.btn_first_border, cfg.get("first_border_color", "#4ade80"))
@@ -1666,9 +1668,9 @@ class LiveChatSettingsDialog(QWidget):
             nm = os.path.basename(st.get("path", "貼紙"))
             tags = ""
             if st.get("only_first"):
-                tags += " [🌱初見]"
+                tags += " [初見]"
             if st.get("locked"):
-                tags += " 🔒"
+                tags += " [鎖定]"
             self.sticker_list.addItem(f"#{i} {nm}{tags}")
         self.sticker_list.blockSignals(False)
 
@@ -1732,7 +1734,7 @@ class LiveChatSettingsDialog(QWidget):
         stickers[row]["locked"] = locked
 
         nm = os.path.basename(stickers[row].get("path", "貼紙"))
-        tags = (" [🌱初見]" if stickers[row]["only_first"] else "") + (" 🔒" if locked else "")
+        tags = (" [初見]" if stickers[row]["only_first"] else "") + (" [鎖定]" if locked else "")
         self.sticker_list.item(row).setText(f"#{row+1} {nm}{tags}")
         self._save_and_refresh()
 

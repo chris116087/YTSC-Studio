@@ -195,7 +195,7 @@ class MembershipTiersDialog(QDialog):
         v.setSpacing(12)
 
         hint = QLabel(
-            "👑 當觀眾新加入會員、升級等級或送出會員里程碑時，系統會依下方等級名稱自動對應正確月費（贈訂則以最低階價格計算），並自動在「觀眾管理」加上會員標籤。"
+            "當觀眾新加入會員、升級等級或送出會員里程碑時，系統會依下方等級名稱自動對應正確月費（贈訂則以最低階價格計算），並自動在「觀眾管理」加上會員標籤。"
         )
         hint.setWordWrap(True)
         hint.setStyleSheet(
@@ -218,7 +218,9 @@ class MembershipTiersDialog(QDialog):
         self.cookies_input.setPlaceholderText("可選：選擇 YouTube cookies.txt 以自動抓取完整會員價格表...")
         self.cookies_input.setText(getattr(self.main_app, "saved_yt_cookies_path", "") or "")
         self.cookies_input.setReadOnly(True)
-        btn_pick_ck = QPushButton("📁 選 cookies.txt")
+        btn_pick_ck = QPushButton(" 選 cookies.txt")
+        btn_pick_ck.setIcon(get_duotone_icon("upload", 14, "blue"))
+        btn_pick_ck.setIconSize(QSize(14, 14))
         btn_pick_ck.clicked.connect(self._pick_cookies)
         btn_clr_ck = QPushButton("清除")
         btn_clr_ck.clicked.connect(self._clear_cookies)
@@ -228,14 +230,16 @@ class MembershipTiersDialog(QDialog):
         fv.addLayout(row_ck)
 
         row_fetch = QHBoxLayout()
-        self.btn_auto_fetch = QPushButton("🔄 從 YouTube 自動抓取所有會員價格")
+        self.btn_auto_fetch = QPushButton(" 從 YouTube 自動抓取所有會員價格")
+        self.btn_auto_fetch.setIcon(get_duotone_icon("refresh", 14, "blue"))
+        self.btn_auto_fetch.setIconSize(QSize(14, 14))
         self.btn_auto_fetch.setFixedHeight(34)
         self.btn_auto_fetch.setStyleSheet(PRIMARY_BTN_STYLE)
         self.btn_auto_fetch.clicked.connect(self._start_auto_fetch)
         row_fetch.addWidget(self.btn_auto_fetch, 1)
         fv.addLayout(row_fetch)
 
-        self.lbl_fetch_status = QLabel("💡 提示：聊天室偵測到新會員等級名稱時也會自動學習加入下方清單。")
+        self.lbl_fetch_status = QLabel("提示：聊天室偵測到新會員等級名稱時也會自動學習加入下方清單。")
         self.lbl_fetch_status.setWordWrap(True)
         self.lbl_fetch_status.setStyleSheet("color: #94a3b8; font-size: 12px;")
         fv.addWidget(self.lbl_fetch_status)
@@ -255,12 +259,18 @@ class MembershipTiersDialog(QDialog):
 
         # 快速操作列
         act_h = QHBoxLayout()
-        btn_add = QPushButton("➕ 新增一階")
+        btn_add = QPushButton(" 新增一階")
+        btn_add.setIcon(get_duotone_icon("plus", 13, "green"))
+        btn_add.setIconSize(QSize(13, 13))
         btn_add.clicked.connect(lambda: self._append_row("", 75))
-        btn_preset = QPushButton("⚡ 套用台灣常用 4 階")
+        btn_preset = QPushButton(" 套用台灣常用 4 階")
+        btn_preset.setIcon(get_duotone_icon("sparkle", 13, "amber"))
+        btn_preset.setIconSize(QSize(13, 13))
         btn_preset.setToolTip("快速填入常見台灣 YT 價位 (75 / 150 / 300 / 750)，再改成你的方案名稱")
         btn_preset.clicked.connect(self._add_tw_presets)
-        btn_del = QPushButton("🗑️ 刪除所選")
+        btn_del = QPushButton(" 刪除所選")
+        btn_del.setIcon(get_duotone_icon("trash", 13, "rose"))
+        btn_del.setIconSize(QSize(13, 13))
         btn_del.setStyleSheet(DANGER_BTN_STYLE)
         btn_del.clicked.connect(self._delete_selected_row)
         act_h.addWidget(btn_add)
@@ -274,7 +284,9 @@ class MembershipTiersDialog(QDialog):
         bot_h.addStretch()
         btn_cancel = QPushButton("取消")
         btn_cancel.clicked.connect(self.reject)
-        btn_save = QPushButton("💾 儲存會員價格表")
+        btn_save = QPushButton(" 儲存會員價格表")
+        btn_save.setIcon(get_duotone_icon("check", 14, "green"))
+        btn_save.setIconSize(QSize(14, 14))
         btn_save.setStyleSheet(SUCCESS_BTN_STYLE)
         btn_save.setFixedHeight(36)
         btn_save.clicked.connect(self._save_and_close)
@@ -331,8 +343,8 @@ class MembershipTiersDialog(QDialog):
             return
         ck_path = self.cookies_input.text().strip()
         self.btn_auto_fetch.setEnabled(False)
-        self.btn_auto_fetch.setText("⏳ 正在從 YouTube 抓取會員方案...")
-        self.lbl_fetch_status.setText("⏳ 連線至 YouTube 會員頁面中...")
+        self.btn_auto_fetch.setText(" 正在從 YouTube 抓取會員方案...")
+        self.lbl_fetch_status.setText("連線至 YouTube 會員頁面中...")
 
         def _task():
             tiers, msg = fetch_youtube_membership_tiers_detailed(yt_url, cookies_path=ck_path)
@@ -342,7 +354,7 @@ class MembershipTiersDialog(QDialog):
 
     def _on_fetch_finished(self, tiers: dict, msg: str) -> None:
         self.btn_auto_fetch.setEnabled(True)
-        self.btn_auto_fetch.setText("🔄 從 YouTube 自動抓取所有會員價格")
+        self.btn_auto_fetch.setText(" 從 YouTube 自動抓取所有會員價格")
         self.lbl_fetch_status.setText(msg)
         if tiers:
             self.lbl_fetch_status.setStyleSheet("color: #4ade80; font-size: 12px; font-weight: bold;")
@@ -410,7 +422,9 @@ class ExchangeRatesDialog(QDialog):
         top = QHBoxLayout()
         self.lbl_meta = QLabel("資料來源：-")
         self.lbl_meta.setStyleSheet("color: #94a3b8; font-size: 12px;")
-        self.btn_refresh = QPushButton("🔄 立即更新最新匯率")
+        self.btn_refresh = QPushButton(" 立即更新最新匯率")
+        self.btn_refresh.setIcon(get_duotone_icon("refresh", 14, "blue"))
+        self.btn_refresh.setIconSize(QSize(14, 14))
         self.btn_refresh.setFixedHeight(32)
         self.btn_refresh.setStyleSheet(PRIMARY_BTN_STYLE)
         self.btn_refresh.clicked.connect(self._trigger_refresh)
@@ -451,7 +465,7 @@ class ExchangeRatesDialog(QDialog):
 
         # 搜尋框
         self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText("🔍 搜尋幣別代碼（例如 USD、JPY、MYR、SGD、IDR）...")
+        self.search_input.setPlaceholderText("搜尋幣別代碼（例如 USD、JPY、MYR、SGD、IDR）...")
         self.search_input.setFixedHeight(32)
         self.search_input.textChanged.connect(self._populate_table)
         v.addWidget(self.search_input)
@@ -527,12 +541,12 @@ class ExchangeRatesDialog(QDialog):
 
     def _trigger_refresh(self) -> None:
         self.btn_refresh.setEnabled(False)
-        self.btn_refresh.setText("⏳ 更新中...")
+        self.btn_refresh.setText(" 更新中...")
         refresh_exchange_rates_async(force=True, callback=lambda ok, msg: self.rates_refreshed.emit(ok, msg))
 
     def _on_rates_refreshed(self, ok: bool, msg: str) -> None:
         self.btn_refresh.setEnabled(True)
-        self.btn_refresh.setText("🔄 立即更新最新匯率")
+        self.btn_refresh.setText(" 立即更新最新匯率")
         if ok:
             self.updated_any = True
             self._populate_table()
@@ -581,12 +595,12 @@ class EditDonationDialog(QDialog):
         iv.setSpacing(4)
         clean_name = format_display_name(record.get("name", "Viewer"))
         orig_raw = record.get("orig_amount_str") or record.get("raw_amount_str") or "-"
-        lbl_who = QLabel(f"👤 {clean_name}   ｜   🕒 {record.get('timestamp', '')}")
+        lbl_who = QLabel(f"{clean_name}   ｜   {record.get('timestamp', '')}")
         lbl_who.setStyleSheet("color: #7aa2f7; font-weight: bold;")
         lbl_orig = QLabel(f"原始紀錄金額：{orig_raw}（目前入帳 NT$ {int(record.get('est_twd') or 0):,}）")
         lbl_orig.setStyleSheet("color: #94a3b8; font-size: 12px;")
         msg_preview = _clean_chat_text(record.get("raw_msg", ""))[:60]
-        lbl_msg = QLabel(f"💬 留言：{msg_preview or '(無留言)'}")
+        lbl_msg = QLabel(f"留言：{msg_preview or '(無留言)'}")
         lbl_msg.setStyleSheet("color: #e2e8f0; font-size: 12px;")
         iv.addWidget(lbl_who)
         iv.addWidget(lbl_orig)
@@ -626,7 +640,9 @@ class EditDonationDialog(QDialog):
         btns.addStretch()
         btn_cancel = QPushButton("取消")
         btn_cancel.clicked.connect(self.reject)
-        btn_save = QPushButton("💾 儲存修正")
+        btn_save = QPushButton(" 儲存修正")
+        btn_save.setIcon(get_duotone_icon("check", 14, "green"))
+        btn_save.setIconSize(QSize(14, 14))
         btn_save.setStyleSheet(SUCCESS_BTN_STYLE)
         btn_save.clicked.connect(self.accept)
         btns.addWidget(btn_cancel)
@@ -798,14 +814,14 @@ class LogHistoryDialog(QDialog):
 
         self.pills_h = QHBoxLayout()
         self.pills_h.setSpacing(8)
-        self.pill_chat = _make_stat_pill(f"💬 聊天 {len(self._all_chat_rows):,} 則", "#89b4fa")
+        self.pill_chat = _make_stat_pill(f"聊天 {len(self._all_chat_rows):,} 則", "#89b4fa")
         self.pills_h.addWidget(self.pill_chat)
         self.pill_uniq = None
         if uniq_viewers > 0:
-            self.pill_uniq = _make_stat_pill(f"👥 互動觀眾 {uniq_viewers:,} 人", "#c4b5fd")
+            self.pill_uniq = _make_stat_pill(f"互動觀眾 {uniq_viewers:,} 人", "#c4b5fd")
             self.pills_h.addWidget(self.pill_uniq)
-        self.pill_twd = _make_stat_pill(f"💰 斗內 NT$ {total_twd:,}", "#ebd29c")
-        self.pill_cnt = _make_stat_pill(f"🎁 贊助 {don_cnt} 筆", "#9bd6b8")
+        self.pill_twd = _make_stat_pill(f"斗內 NT$ {total_twd:,}", "#ebd29c")
+        self.pill_cnt = _make_stat_pill(f"贊助 {don_cnt} 筆", "#9bd6b8")
         self.pills_h.addWidget(self.pill_twd)
         self.pills_h.addWidget(self.pill_cnt)
         self.pills_h.addStretch()
@@ -834,7 +850,7 @@ class LogHistoryDialog(QDialog):
         filter_h = QHBoxLayout()
         filter_h.setSpacing(10)
         self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText("🔍 搜尋觀眾暱稱、備註或留言內容...")
+        self.search_input.setPlaceholderText("搜尋觀眾暱稱、備註或留言內容...")
         self.search_input.setFixedHeight(34)
         self.search_input.textChanged.connect(self._on_filter_changed)
 
@@ -887,8 +903,8 @@ class LogHistoryDialog(QDialog):
         self.don_layout.setAlignment(Qt.AlignTop)
         don_scroll.setWidget(self.don_container)
 
-        self.tabs.addTab(chat_scroll, f"💬 全部聊天紀錄 ({len(self._all_chat_rows)})")
-        self.tabs.addTab(don_scroll, f"💰 僅看斗內紀錄 ({len(self._all_donation_rows)})")
+        self.tabs.addTab(chat_scroll, get_duotone_icon("chat", 14, "blue"), f" 全部聊天紀錄 ({len(self._all_chat_rows)})")
+        self.tabs.addTab(don_scroll, get_duotone_icon("revenue", 14, "amber"), f" 僅看斗內紀錄 ({len(self._all_donation_rows)})")
         root.addWidget(self.tabs, 1)
 
     def _on_filter_changed(self) -> None:
@@ -943,7 +959,7 @@ class LogHistoryDialog(QDialog):
                     f"<span style='color:#9ba8c4;'>[{html.escape(t_short)}]</span> "
                     f"<span style='color:{src_col.name()}; font-size:12px;'>[{html.escape(src_txt)}]</span> "
                     f"<span style='color:#dce4f2; font-weight:bold;'>{safe_name}</span>{rem_html} "
-                    f"<span style='color:#e8cf94; font-weight:bold;'>💰 {amt_badge}{twd_hint}</span> "
+                    f"<span style='color:#e8cf94; font-weight:bold;'>{amt_badge}{twd_hint}</span> "
                     f"<span style='color:#d6deeb;'>{safe_msg}</span></div>"
                 )
             else:
@@ -964,7 +980,7 @@ class LogHistoryDialog(QDialog):
             self.chat_timeline_lbl.setText(raw_chat_html)
         remaining = len(rows) - len(shown)
         if remaining > 0:
-            self.btn_load_more_chat.setText(f"🔽 顯示更多留言（還有 {remaining:,} 則）")
+            self.btn_load_more_chat.setText(f"顯示更多留言（還有 {remaining:,} 則）")
             self.btn_load_more_chat.show()
         else:
             self.btn_load_more_chat.hide()
@@ -1007,7 +1023,7 @@ class LogHistoryDialog(QDialog):
                 f"<span style='color:#9ba8c4;'>[{html.escape(t_short)}]</span> "
                 f"<span style='color:{src_col.name()}; font-size:12px;'>[{html.escape(src_txt)}]</span> "
                 f"<span style='color:#dce4f2; font-weight:bold;'>{html.escape(row['name'])}</span>  "
-                f"<span style='color:#e8cf94; font-weight:bold;'>💰 {amt_badge}</span>{twd_hint}"
+                f"<span style='color:#e8cf94; font-weight:bold;'>{amt_badge}</span>{twd_hint}"
             )
             if safe_msg:
                 txt_html += f"<div style='color:#ccd6e6; margin-top:3px;'>{safe_msg}</div>"
@@ -1027,7 +1043,9 @@ class LogHistoryDialog(QDialog):
 
             rec_ref = row.get("record_ref")
             if rec_ref is not None:
-                btn_edit = QPushButton("✏️")
+                btn_edit = QPushButton()
+                btn_edit.setIcon(get_duotone_icon("edit", 14, "slate"))
+                btn_edit.setIconSize(QSize(14, 14))
                 btn_edit.setFixedSize(30, 28)
                 btn_edit.setCursor(Qt.PointingHandCursor)
                 btn_edit.setToolTip("修正這筆斗內的幣別或台幣金額")
@@ -1052,8 +1070,8 @@ class LogHistoryDialog(QDialog):
         self._render_chat_timeline()
         self._render_donation_timeline()
 
-        self.tabs.setTabText(0, f"💬 全部聊天紀錄 ({len(chat_filtered)})")
-        self.tabs.setTabText(1, f"💰 僅看斗內紀錄 ({len(don_filtered)})")
+        self.tabs.setTabText(0, f" 全部聊天紀錄 ({len(chat_filtered)})")
+        self.tabs.setTabText(1, f" 僅看斗內紀錄 ({len(don_filtered)})")
 
     def _edit_record(self, rec: dict) -> None:
         dlg = EditDonationDialog(rec, parent=self)
@@ -1098,7 +1116,7 @@ class LogHistoryDialog(QDialog):
         self._load_combined_data()
         self._apply_filters()
         total_twd = sum(r["est_twd"] for r in self._all_donation_rows if r["event_type"] != "raid")
-        self.pill_twd.setText(f"💰 斗內 NT$ {total_twd:,}")
+        self.pill_twd.setText(f"斗內 NT$ {total_twd:,}")
         if hasattr(self.main_app, "_safe_refresh_revenue_ui"):
             self.main_app._safe_refresh_revenue_ui()
         if getattr(self.main_app, "pb_window", None) and self.main_app.pb_window.isVisible():
@@ -2713,7 +2731,7 @@ class ChannelScanDialog(QDialog):
         layout.addWidget(scroll, 1)
 
         # 可選是否寫入觀眾管理留言（預設開啟，自動去重）
-        self.chk_import_chat = QCheckBox("👥 同時將勾選場次的聊天室留言、看台率與會員標籤寫入「觀眾管理」（自動去重）")
+        self.chk_import_chat = QCheckBox("同時將勾選場次的聊天室留言、看台率與會員標籤寫入「觀眾管理」（自動去重）")
         self.chk_import_chat.setChecked(True)
         self.chk_import_chat.setStyleSheet("color: #9bd6b8; font-weight: bold; padding: 4px 0;")
         layout.addWidget(self.chk_import_chat)

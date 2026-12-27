@@ -1675,7 +1675,7 @@ class SidebarBgmMiniCard(QFrame):
                 self.lbl_status.setText(lbl_s)
                 self.lbl_status.setStyleSheet(f"font-size: 10px; color: {ACCENT_YELLOW};")
             elif st == "ducked" or self.engine.is_ducked_by_karaoke:
-                self.lbl_status.setText("⏸ 伴奏播放中 · 已暫避")
+                self.lbl_status.setText("伴奏播放中 · 已暫避")
                 self.lbl_status.setStyleSheet(f"font-size: 10px; color: {ACCENT_YELLOW};")
             elif st == "loading":
                 self.lbl_status.setText("◌ 載入音檔中...")
@@ -2085,7 +2085,7 @@ class BgmManagerDialog(QDialog):
             title = str(tr.get("title") or "未命名")
             dur = int(tr.get("duration_ms", 0) or 0)
             dur_txt = f"  [{format_bgm_ms(dur)}]" if dur > 0 else ""
-            prefix = "▶ " if (i == cur_idx and self.engine.is_active) else ("⏸ " if (i == cur_idx and self.engine.is_ducked_by_karaoke) else f"{i + 1:02d}. ")
+            prefix = "▶ " if (i == cur_idx and self.engine.is_active) else ("|| " if (i == cur_idx and self.engine.is_ducked_by_karaoke) else f"{i + 1:02d}. ")
             it = QListWidgetItem(f"{prefix}{title}{dur_txt}")
             it.setToolTip(str(tr.get("path", "")))
             from theme import theme_hex
@@ -2160,7 +2160,7 @@ class BgmManagerDialog(QDialog):
             "fading_in": ("↗ 漸入中...", ACCENT_CYAN),
             "crossfading": ("⇄ 雙軌漸入漸出切換中...", ACCENT_PURPLE),
             "fading_out": ("↘ 伴奏暫避淡出中..." if self.engine.is_ducked_by_karaoke else "↘ 漸出停止中...", ACCENT_YELLOW),
-            "ducked": ("⏸ 伴奏播放中 · BGM 已暫避", ACCENT_YELLOW),
+            "ducked": ("|| 伴奏播放中 · BGM 已暫避", ACCENT_YELLOW),
             "loading": ("◌ 載入音檔中...", ACCENT_BLUE),
             "stopped": ("○ 待機中", TEXT_MUTED),
         }
