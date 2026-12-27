@@ -25,15 +25,15 @@ DUOTONE_PRESETS = {
     "slate": ("#c8c6c0", "#36383e"),
 }
 
-# 淺色畫冊象牙紙專用高對比雙色組合（深邃墨線 + 淡雅水彩填色，白底與象牙紙底均銳利清晰）
+# 淺色畫冊象牙紙專用克制低飽和雙色組合（柔和石墨墨線 + 極淡莫蘭迪紙面填色，克制不雜亂）
 DUOTONE_PRESETS_LIGHT = {
-    "blue": ("#294c73", "#bdd1e6"),
-    "green": ("#1f5939", "#bce0cb"),
-    "purple": ("#573b73", "#d6c7e6"),
-    "amber": ("#855814", "#edd7b4"),
-    "rose": ("#8c2e40", "#edc5cd"),
-    "cyan": ("#1d5563", "#badce3"),
-    "slate": ("#2f323a", "#d4d0c7"),
+    "blue": ("#3a4e66", "#d6dfe8"),
+    "green": ("#2f5440", "#d4e3da"),
+    "purple": ("#524563", "#dfd9e6"),
+    "amber": ("#6b5739", "#e8dfd1"),
+    "rose": ("#75424c", "#e8d8dc"),
+    "cyan": ("#32535c", "#d5e2e6"),
+    "slate": ("#3c3f46", "#dcd8d0"),
 }
 
 _ICON_THEME_MODE = "dark"

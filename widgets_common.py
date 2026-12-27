@@ -458,25 +458,35 @@ class LabeledSliderWidget(QWidget):
 
     def __init__(self, label_text: str, min_val: int, max_val: int, default_val: int):
         super().__init__()
+        self.setObjectName("ytsc_labeled_slider")
+        self.setStyleSheet("#ytsc_labeled_slider { background: transparent; }")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(2)
+        layout.setSpacing(4)
 
         top_layout = QHBoxLayout()
+        top_layout.setContentsMargins(0, 0, 0, 0)
+        top_layout.setSpacing(8)
         self.label = QLabel(label_text)
-        self.label.setStyleSheet("color: #b8b6b0; font-weight: 500; font-size: 12px;")
+        self.label.setStyleSheet("color: #a8a6a1; font-weight: 500; font-size: 12px; background: transparent;")
 
         self.spin = QSpinBox()
         self.spin.setRange(min_val, max_val)
         self.spin.setValue(int(default_val))
         self.spin.setKeyboardTracking(True)
+        self.spin.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.spin.setFixedHeight(26)
+        w_spin = 90 if (abs(max_val) >= 1000 or abs(min_val) >= 1000) else 78
+        self.spin.setFixedWidth(w_spin)
 
         top_layout.addWidget(self.label)
+        top_layout.addStretch(1)
         top_layout.addWidget(self.spin)
 
         self.slider = QSlider(Qt.Horizontal)
         self.slider.setRange(min_val, max_val)
         self.slider.setValue(int(default_val))
+        self.slider.setFixedHeight(16)
 
         layout.addLayout(top_layout)
         layout.addWidget(self.slider)

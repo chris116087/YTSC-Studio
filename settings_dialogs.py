@@ -25,8 +25,6 @@ from config import ICON_FILE
 from icons import get_duotone_icon, get_duotone_pixmap
 from preset_styles import StylePresetBar, resolve_preset_path
 from theme import (
-    ACCENT_BLUE,
-    ACCENT_YELLOW,
     BG_CRUST,
     BG_MANTLE,
     BORDER_SUBTLE,
@@ -34,6 +32,8 @@ from theme import (
     MAIN_STYLESHEET,
     SUB_TAB_STYLE,
     TEXT_MUTED,
+    TEXT_PRIMARY,
+    TEXT_SUB,
 )
 from widgets_common import CardPreviewCanvasWidget, GradientBarWidget, LabeledSliderWidget, NoFocusItemDelegate
 
@@ -72,7 +72,7 @@ class AppearanceSettingsDialog(QWidget):
         self.tabs.setIconSize(QSize(15, 15))
         main_layout.addWidget(self.tabs, 0)
 
-        def create_section_card(title_text: str, icon_name: str = "layers", tone: str = "blue"):
+        def create_section_card(title_text: str, icon_name: str = "layers", tone: str = "slate"):
             card = QFrame()
             card.setObjectName("SecCard")
             card.setStyleSheet(
@@ -86,14 +86,14 @@ class AppearanceSettingsDialog(QWidget):
                 """
             )
             vbox = QVBoxLayout(card)
-            vbox.setContentsMargins(14, 10, 14, 10)
-            vbox.setSpacing(6)
+            vbox.setContentsMargins(14, 11, 14, 11)
+            vbox.setSpacing(8)
             hdr = QHBoxLayout()
             hdr.setSpacing(7)
             ico = QLabel()
-            ico.setPixmap(get_duotone_pixmap(icon_name, 15, tone))
+            ico.setPixmap(get_duotone_pixmap(icon_name, 14, tone))
             lbl = QLabel(title_text)
-            lbl.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {ACCENT_BLUE};")
+            lbl.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {TEXT_PRIMARY};")
             hdr.addWidget(ico)
             hdr.addWidget(lbl)
             hdr.addStretch()
@@ -108,7 +108,7 @@ class AppearanceSettingsDialog(QWidget):
         tab1_layout.setContentsMargins(8, 8, 8, 8)
         tab1_layout.setSpacing(8)
 
-        card_font, layout_font = create_section_card("文字與字型排版 (Typography)", "edit", "blue")
+        card_font, layout_font = create_section_card("文字與字型排版 (Typography)", "edit", "slate")
         row_font = QHBoxLayout()
         row_font.addWidget(QLabel("預設標題:"))
         self.title_input = QLineEdit(cfg.get("title", "Title"))
@@ -148,7 +148,7 @@ class AppearanceSettingsDialog(QWidget):
         layout_font.addLayout(row_font)
         tab1_layout.addWidget(card_font)
 
-        card_color, layout_color = create_section_card("色彩與漸層設定 (Colors & Gradients)", "palette", "purple")
+        card_color, layout_color = create_section_card("色彩與漸層設定 (Colors & Gradients)", "palette", "slate")
         row_color_top = QHBoxLayout()
         self.gradient_check = QCheckBox("啟用漸層色彩 / Gradient")
         self.gradient_check.setChecked(cfg.get("enable_gradient", True))
@@ -193,7 +193,7 @@ class AppearanceSettingsDialog(QWidget):
         layout_color.addLayout(grad_side_h)
         tab1_layout.addWidget(card_color)
 
-        card_effect, layout_effect = create_section_card("排版陰影與底圖透明度 (Effects & Opacity)", "sparkle", "cyan")
+        card_effect, layout_effect = create_section_card("排版陰影與底圖透明度 (Effects & Opacity)", "sparkle", "slate")
         row_eff1 = QHBoxLayout()
         self.shadow_check = QCheckBox("文字陰影")
         self.shadow_check.setChecked(cfg.get("enable_shadow", False))
@@ -261,7 +261,7 @@ class AppearanceSettingsDialog(QWidget):
         tab2_layout.setContentsMargins(8, 8, 8, 8)
         tab2_layout.setSpacing(8)
 
-        card_pos, layout_pos = create_section_card("卡片內部元素座標 (Element Positions)", "layers", "blue")
+        card_pos, layout_pos = create_section_card("卡片內部元素座標 (Element Positions)", "layers", "slate")
         title_xy_box = QHBoxLayout()
         title_xy_box.setSpacing(12)
         title_xy_box.addWidget(QLabel("標題:"))
@@ -308,7 +308,7 @@ class AppearanceSettingsDialog(QWidget):
         layout_pos.addLayout(avatar_xy_box)
         tab2_layout.addWidget(card_pos)
 
-        card_flow, layout_flow = create_section_card("卡片規格與瀑布流滾動 (Metrics & Scroll)", "waterfall", "cyan")
+        card_flow, layout_flow = create_section_card("卡片規格與瀑布流滾動 (Metrics & Scroll)", "waterfall", "slate")
         metrics_row = QHBoxLayout()
         metrics_row.setSpacing(10)
         self.card_w_ctrl = LabeledSliderWidget("卡寬 W", 200, 900, cfg.get("card_width", 440))
@@ -385,7 +385,7 @@ class AppearanceSettingsDialog(QWidget):
         layout_bg.addLayout(bg_btn_h)
         left_col.addWidget(card_bg)
 
-        card_av, layout_av = create_section_card("預設頭像管理 (無頭像平台自動墊底)", "audience", "blue")
+        card_av, layout_av = create_section_card("預設頭像管理 (無頭像平台自動墊底)", "audience", "slate")
         self.use_default_avatar_check = QCheckBox("強制所有卡片使用下方預設頭像")
         self.use_default_avatar_check.setChecked(cfg.get("use_default_avatar", False))
         self.use_default_avatar_check.stateChanged.connect(self.main_app.update_settings)
@@ -466,7 +466,7 @@ class AppearanceSettingsDialog(QWidget):
         tab4_layout.setContentsMargins(8, 8, 8, 8)
         tab4_layout.setSpacing(8)
 
-        card_ht_top, layout_ht_top = create_section_card("大額贊助門檻、標題與專屬背景 (High-Tier Basic)", "crown", "amber")
+        card_ht_top, layout_ht_top = create_section_card("大額贊助門檻、標題與專屬背景 (High-Tier Basic)", "crown", "slate")
         ht_row1 = QHBoxLayout()
         ht_row1.addWidget(QLabel("觸發門檻:"))
         self.high_threshold_spin = QSpinBox()
@@ -515,7 +515,7 @@ class AppearanceSettingsDialog(QWidget):
         layout_ht_top.addLayout(ht_bg_row)
         tab4_layout.addWidget(card_ht_top)
 
-        card_ht_col, layout_ht_col = create_section_card("大額專屬色彩與漸層 (High-Tier Colors)", "palette", "amber")
+        card_ht_col, layout_ht_col = create_section_card("大額專屬色彩與漸層 (High-Tier Colors)", "palette", "slate")
         ht_col_row = QHBoxLayout()
         self.high_gradient_check = QCheckBox("啟用大額專屬漸層")
         self.high_gradient_check.setChecked(cfg.get("high_enable_gradient", True))
@@ -560,7 +560,7 @@ class AppearanceSettingsDialog(QWidget):
         layout_ht_col.addLayout(ht_grad_h)
         tab4_layout.addWidget(card_ht_col)
 
-        card_ht_tpl, layout_ht_tpl = create_section_card("大額與特殊事件範本快速編輯", "edit", "cyan")
+        card_ht_tpl, layout_ht_tpl = create_section_card("大額與特殊事件範本快速編輯", "edit", "slate")
         tpl_note = QLabel("提示：揪團降落與大額贊助共用外觀背景／配色，但「標題」與「內文範本」各自獨立、不會互相影響。")
         tpl_note.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px;")
         tpl_note.setWordWrap(True)
@@ -615,10 +615,10 @@ class AppearanceSettingsDialog(QWidget):
         tab4_layout.addWidget(card_ht_tpl)
         tab4_layout.addStretch()
 
-        self.tabs.addTab(tab1, get_duotone_icon("palette", 15, "blue"), " 視覺與字體")
-        self.tabs.addTab(tab2, get_duotone_icon("layers", 15, "cyan"), " 座標與瀑布流")
-        self.tabs.addTab(tab3, get_duotone_icon("sparkle", 15, "purple"), " 貼紙與背景")
-        self.tabs.addTab(tab4, get_duotone_icon("crown", 15, "amber"), " 大額設定")
+        self.tabs.addTab(tab1, get_duotone_icon("palette", 14, "slate"), " 視覺與字體")
+        self.tabs.addTab(tab2, get_duotone_icon("layers", 14, "slate"), " 座標與瀑布流")
+        self.tabs.addTab(tab3, get_duotone_icon("sparkle", 14, "slate"), " 貼紙與背景")
+        self.tabs.addTab(tab4, get_duotone_icon("crown", 14, "slate"), " 大額設定")
 
         # 底部固定即時互動預覽畫布
         preview_card = QFrame()
@@ -640,15 +640,15 @@ class AppearanceSettingsDialog(QWidget):
         prev_top_h = QHBoxLayout()
         prev_top_h.setSpacing(7)
         prev_ico = QLabel()
-        prev_ico.setPixmap(get_duotone_pixmap("layers", 15, "blue"))
+        prev_ico.setPixmap(get_duotone_pixmap("layers", 14, "slate"))
         lbl_prev = QLabel("即時互動預覽（可直接拖曳標題 / 內文 / 頭像 / 貼紙）")
-        lbl_prev.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {ACCENT_BLUE};")
+        lbl_prev.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {TEXT_PRIMARY};")
         prev_top_h.addWidget(prev_ico)
         prev_top_h.addWidget(lbl_prev)
         prev_top_h.addStretch()
 
         self.chk_high_preview = QCheckBox("預覽大額贊助樣式 (High-Tier)")
-        self.chk_high_preview.setStyleSheet(f"color: {ACCENT_YELLOW}; font-weight: bold;")
+        self.chk_high_preview.setStyleSheet(f"color: {TEXT_SUB}; font-weight: 500;")
         prev_top_h.addWidget(self.chk_high_preview)
         preview_layout.addLayout(prev_top_h)
 

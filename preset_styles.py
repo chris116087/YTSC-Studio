@@ -39,11 +39,11 @@ from PyQt5.QtWidgets import (
 
 from icons import get_duotone_icon, get_duotone_pixmap
 from theme import (
-    ACCENT_CYAN,
     BG_CRUST,
     BORDER_SUBTLE,
     DANGER_BTN_STYLE,
     PRIMARY_BTN_STYLE,
+    TEXT_SUB,
 )
 
 
@@ -887,7 +887,7 @@ class StylePresetBar(QFrame):
         )
 
         self.btn_apply = QPushButton(" 套用風格")
-        self.btn_apply.setIcon(get_duotone_icon("sparkle", 13, "blue"))
+        self.btn_apply.setIcon(get_duotone_icon("sparkle", 13, "slate"))
         self.btn_apply.setIconSize(QSize(13, 13))
         self.btn_apply.setFixedHeight(28)
         self.btn_apply.setCursor(Qt.PointingHandCursor)
@@ -895,7 +895,7 @@ class StylePresetBar(QFrame):
         self.btn_apply.clicked.connect(self.apply_selected)
 
         self.btn_save = QPushButton(" 另存風格")
-        self.btn_save.setIcon(get_duotone_icon("download", 13, "amber"))
+        self.btn_save.setIcon(get_duotone_icon("download", 13, "slate"))
         self.btn_save.setIconSize(QSize(13, 13))
         self.btn_save.setFixedHeight(28)
         self.btn_save.setCursor(Qt.PointingHandCursor)
@@ -904,7 +904,7 @@ class StylePresetBar(QFrame):
         self.btn_save.clicked.connect(self.save_current_as_preset)
 
         self.btn_del = QPushButton()
-        self.btn_del.setIcon(get_duotone_icon("trash", 13, "rose"))
+        self.btn_del.setIcon(get_duotone_icon("trash", 13, "slate"))
         self.btn_del.setIconSize(QSize(13, 13))
         self.btn_del.setFixedSize(28, 28)
         self.btn_del.setCursor(Qt.PointingHandCursor)
@@ -913,9 +913,9 @@ class StylePresetBar(QFrame):
         self.btn_del.clicked.connect(self.delete_selected)
 
         ico = QLabel()
-        ico.setPixmap(get_duotone_pixmap("palette", 15, "cyan"))
+        ico.setPixmap(get_duotone_pixmap("palette", 14, "slate"))
         self._lbl_title = QLabel("風格預設")
-        self._lbl_title.setStyleSheet(f"font-size: 12px; font-weight: 500; color: {ACCENT_CYAN};")
+        self._lbl_title.setStyleSheet(f"font-size: 12px; font-weight: 500; color: {TEXT_SUB};")
         lbl = self._lbl_title
 
         if compact:

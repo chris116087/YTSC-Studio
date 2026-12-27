@@ -1,4 +1,9 @@
+import math
+import os
 import re
+import struct
+import tempfile
+import zlib
 from typing import Optional
 
 from PyQt5.QtCore import QEvent, QObject, Qt
@@ -88,6 +93,7 @@ QPushButton {
 }
 QPushButton:hover { background-color: #3b2a2f; border-color: #9c717a; color: #faf0f2; }
 QPushButton:pressed { background-color: #23191c; }
+QPushButton:disabled { background-color: #121417; color: #76746f; border-color: #2b2f36; }
 """
 
 STOP_BTN_STYLE = """
@@ -142,6 +148,95 @@ QPushButton:hover { background-color: #29343a; border-color: #74929c; color: #ef
 QPushButton:pressed { background-color: #192024; }
 """
 
+def _write_minimal_rgba_png(path: str, width: int, height: int, rgba_bytes: bytes) -> None:
+    """純 Python 寫出 32-bit RGBA PNG（零外部依賴、不需 QApplication，適用任何打包環境）。"""
+    def _chunk(tag: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
+
+    raw = bytearray()
+    stride = width * 4
+    for y in range(height):
+        raw.append(0)
+        raw.extend(rgba_bytes[y * stride : (y + 1) * stride])
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    png = (
+        b"\x89PNG\r\n\x1a\n"
+        + _chunk(b"IHDR", ihdr)
+        + _chunk(b"IDAT", zlib.compress(bytes(raw), 9))
+        + _chunk(b"IEND", b"")
+    )
+    tmp_path = f"{path}.tmp.{os.getpid()}"
+    with open(tmp_path, "wb") as f:
+        f.write(png)
+    os.replace(tmp_path, path)
+
+
+def _rasterize_polyline_png(path: str, size: int, segments, stroke_w: float, rgb: tuple) -> None:
+    """以 4x 超取樣繪製抗鋸齒極簡細線向量圖示（供 SpinBox／ComboBox 箭頭與 CheckBox 勾選使用）。"""
+    half_w = stroke_w * 0.5
+    r_c, g_c, b_c = rgb
+    buf = bytearray(size * size * 4)
+    offsets = (0.125, 0.375, 0.625, 0.875)
+    for py in range(size):
+        for px in range(size):
+            hits = 0
+            for oy in offsets:
+                sy = py + oy
+                for ox in offsets:
+                    sx = px + ox
+                    best = 1e9
+                    for x1, y1, x2, y2 in segments:
+                        dx = x2 - x1
+                        dy = y2 - y1
+                        l2 = dx * dx + dy * dy
+                        t = 0.0 if l2 <= 1e-9 else max(0.0, min(1.0, ((sx - x1) * dx + (sy - y1) * dy) / l2))
+                        cx = x1 + t * dx
+                        cy = y1 + t * dy
+                        d = math.hypot(sx - cx, sy - cy)
+                        if d < best:
+                            best = d
+                    if best <= half_w:
+                        hits += 1
+            if hits:
+                idx = (py * size + px) * 4
+                buf[idx] = r_c
+                buf[idx + 1] = g_c
+                buf[idx + 2] = b_c
+                buf[idx + 3] = int(round(255 * hits / 16.0))
+    _write_minimal_rgba_png(path, size, size, bytes(buf))
+
+
+def _ensure_ui_glyph_paths() -> dict:
+    """於系統暫存資料夾快取極細抗鋸齒 UI 箭頭與勾選圖示（自動支援深／淺主題切換）。"""
+    base_dir = os.path.join(tempfile.gettempdir(), "ytsc_ui_glyphs_v3")
+    try:
+        os.makedirs(base_dir, exist_ok=True)
+    except Exception:
+        base_dir = tempfile.gettempdir()
+
+    specs = {
+        "chev_up_dark": ([(5.0, 15.0, 12.0, 8.2), (12.0, 8.2, 19.0, 15.0)], 2.5, (164, 170, 180)),
+        "chev_down_dark": ([(5.0, 9.0, 12.0, 15.8), (12.0, 15.8, 19.0, 9.0)], 2.5, (164, 170, 180)),
+        "chev_up_light": ([(5.0, 15.0, 12.0, 8.2), (12.0, 8.2, 19.0, 15.0)], 2.5, (92, 90, 84)),
+        "chev_down_light": ([(5.0, 9.0, 12.0, 15.8), (12.0, 15.8, 19.0, 9.0)], 2.5, (92, 90, 84)),
+        "check_dark": ([(5.0, 12.4, 10.0, 17.4), (10.0, 17.4, 19.0, 7.2)], 2.8, (23, 25, 29)),
+        "check_light": ([(5.0, 12.4, 10.0, 17.4), (10.0, 17.4, 19.0, 7.2)], 2.8, (255, 255, 255)),
+    }
+    urls = {}
+    for name, (segs, sw, rgb) in specs.items():
+        p = os.path.join(base_dir, f"{name}.png")
+        if not os.path.exists(p) or os.path.getsize(p) < 60:
+            try:
+                _rasterize_polyline_png(p, 24, segs, sw, rgb)
+            except Exception:
+                pass
+        urls[name] = p.replace("\\", "/")
+    return urls
+
+
+_UI_GLYPHS = _ensure_ui_glyph_paths()
+
 MAIN_STYLESHEET = f"""
 * {{
     outline: 0;
@@ -190,18 +285,56 @@ QPushButton:disabled {{
     color: {TEXT_MUTED};
     border-color: {BORDER_SUBTLE};
 }}
-QLineEdit, QSpinBox, QDateEdit, QComboBox, QTextEdit, QListWidget {{
+QLineEdit, QSpinBox, QDoubleSpinBox, QDateEdit, QComboBox, QTextEdit, QListWidget {{
     background-color: {BG_CRUST};
     border: 1px solid {BORDER_SUBTLE};
     border-radius: 0px;
-    padding: 6px 10px;
+    padding: 5px 10px;
     color: {TEXT_PRIMARY};
     selection-background-color: #3a3f4a;
     selection-color: #ffffff;
 }}
-QLineEdit:focus, QSpinBox:focus, QDateEdit:focus, QComboBox:focus, QTextEdit:focus {{
+QSpinBox, QDoubleSpinBox {{
+    padding: 3px 6px 3px 8px;
+}}
+QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QDateEdit:focus, QComboBox:focus, QTextEdit:focus {{
     border: 1px solid {TEXT_SUB};
     background-color: #14161a;
+}}
+QSpinBox::up-button, QDoubleSpinBox::up-button {{
+    subcontrol-origin: border;
+    subcontrol-position: top right;
+    width: 19px;
+    border: none;
+    border-left: 1px solid {BORDER_SUBTLE};
+    border-bottom: 1px solid {BORDER_SUBTLE};
+    background: transparent;
+}}
+QSpinBox::down-button, QDoubleSpinBox::down-button {{
+    subcontrol-origin: border;
+    subcontrol-position: bottom right;
+    width: 19px;
+    border: none;
+    border-left: 1px solid {BORDER_SUBTLE};
+    background: transparent;
+}}
+QSpinBox::up-button:hover, QSpinBox::down-button:hover,
+QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover {{
+    background-color: {SURFACE_0};
+}}
+QSpinBox::up-button:pressed, QSpinBox::down-button:pressed,
+QDoubleSpinBox::up-button:pressed, QDoubleSpinBox::down-button:pressed {{
+    background-color: {SURFACE_1};
+}}
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
+    image: url("{_UI_GLYPHS['chev_up_dark']}");
+    width: 9px;
+    height: 9px;
+}}
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
+    image: url("{_UI_GLYPHS['chev_down_dark']}");
+    width: 9px;
+    height: 9px;
 }}
 QComboBox::drop-down, QDateEdit::drop-down {{
     subcontrol-origin: padding;
@@ -210,12 +343,11 @@ QComboBox::drop-down, QDateEdit::drop-down {{
     width: 24px;
 }}
 QComboBox::down-arrow, QDateEdit::down-arrow {{
-    width: 0px;
-    height: 0px;
-    border-left: 4px solid transparent;
-    border-right: 4px solid transparent;
-    border-top: 4px solid {TEXT_MUTED};
-    margin-right: 6px;
+    image: url("{_UI_GLYPHS['chev_down_dark']}");
+    width: 10px;
+    height: 10px;
+    border: none;
+    margin-right: 4px;
 }}
 QComboBox QAbstractItemView {{
     background-color: {BG_MANTLE};
@@ -292,9 +424,16 @@ QCheckBox::indicator {{
     border: 1px solid {BORDER_STRONG};
     background-color: {BG_CRUST};
 }}
+QCheckBox::indicator:hover {{
+    border-color: #8c95a6;
+}}
 QCheckBox::indicator:checked {{
-    background-color: #c8b9a6;
-    border-color: #ecebe8;
+    background-color: #cfd4dc;
+    border-color: #cfd4dc;
+    image: url("{_UI_GLYPHS['check_dark']}");
+}}
+QSlider {{
+    background: transparent;
 }}
 QSlider::groove:horizontal {{
     border: none;
@@ -303,19 +442,20 @@ QSlider::groove:horizontal {{
     border-radius: 0px;
 }}
 QSlider::sub-page:horizontal {{
-    background: #c8b9a6;
+    background: #9da6b5;
     border-radius: 0px;
 }}
 QSlider::handle:horizontal {{
-    background: {TEXT_PRIMARY};
-    border: 1px solid {BG_BASE};
+    background: {BG_MANTLE};
+    border: 2px solid #d8dce3;
     width: 8px;
-    height: 14px;
-    margin: -6px 0;
-    border-radius: 0px;
+    height: 8px;
+    margin: -5px 0;
+    border-radius: 6px;
 }}
 QSlider::handle:horizontal:hover {{
     background: #ffffff;
+    border-color: #ffffff;
 }}
 QScrollArea {{
     border: none;
@@ -668,6 +808,10 @@ _DARK_TO_LIGHT_HEX = {
     "#a3a19c": "#5c5953",
     "#76746f": "#7d7a72",
     "#c8b9a6": "#7c6852",
+    "#cfd4dc": "#3c4452",
+    "#9da6b5": "#556070",
+    "#d8dce3": "#3c4452",
+    "#8c95a6": "#5c6676",
     "#c4bfb8": "#57544e",
     "#9fb0c4": "#3a5e82",
     "#9cb8f0": "#2f5c94",
@@ -810,7 +954,7 @@ def remap_stylesheet_for_theme(qss: str, mode: Optional[str] = None) -> str:
     target = (mode or _CURRENT_UI_THEME or "dark").lower()
     if target != "light":
         return qss
-    if "#" not in qss and "rgba" not in qss:
+    if "#" not in qss and "rgba" not in qss and "_dark.png" not in qss:
         return qss
 
     cached = _LIGHT_QSS_CACHE.get(qss)
@@ -833,6 +977,9 @@ def remap_stylesheet_for_theme(qss: str, mode: Optional[str] = None) -> str:
     )
     # 再單趟替換全部深色色票為畫冊象牙紙色票（確保 #1e2025 -> #ffffff 保持純白卡片）
     remapped = _DARK_HEX_RE.sub(lambda m: _DARK_TO_LIGHT_HEX[m.group(0).lower()], remapped)
+    # 同步切換 SpinBox / ComboBox / CheckBox 的抗鋸齒向量圖示為淺色高對比版本
+    if "_dark.png" in remapped:
+        remapped = remapped.replace("_dark.png", "_light.png")
     if len(_LIGHT_QSS_CACHE) > 2048:
         _LIGHT_QSS_CACHE.clear()
     _LIGHT_QSS_CACHE[qss] = remapped
@@ -861,7 +1008,7 @@ def _sync_single_widget_qss(w: QWidget, mode: str) -> None:
     saved_dark = w.property("_ytsc_dark_qss")
 
     if saved_dark is None:
-        if "#" not in cur_qss and "rgba" not in cur_qss:
+        if "#" not in cur_qss and "rgba" not in cur_qss and "_dark.png" not in cur_qss:
             return
         # 若淺色版本與深色完全相同，代表此樣式無需隨主題換色，略過不重設
         light_preview = remap_stylesheet_for_theme(cur_qss, "light")
